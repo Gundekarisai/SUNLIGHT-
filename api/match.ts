@@ -1,6 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateRequest, isAuthorizedResponder } from './_lib/auth.js';
-import { listCollectionRest } from './_lib/firestoreRest.js';
 import { analyzeAssetImageWithGemini, scoreAssetPair, scorePersonPair } from './_lib/matching.js';
 
 export default async function handler(req: VercelRequest | any, res: VercelResponse | any) {
@@ -27,43 +26,37 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
   const authorized = isAuthorizedResponder(ctx);
 
   try {
-    const token = ctx?.token;
     let liveMissing: any[] | null = null;
     let liveFound: any[] | null = null;
     let liveLostAssets: any[] | null = null;
     let liveFoundAssets: any[] | null = null;
     let liveRestricted: any[] | null = null;
 
-    const { getMongoCollection, isMongoConfigured, serializeMongoDoc } = await import('./_lib/mongodb.js');
+    const { getMongoCollectionSafe, isMongoConfigured, serializeMongoDoc } = await import('./_lib/mongodb.js');
     if (isMongoConfigured()) {
       const [mCol, fCol, laCol, faCol] = await Promise.all([
-        getMongoCollection('missingPersons'),
-        getMongoCollection('foundPersons'),
-        getMongoCollection('lostAssets'),
-        getMongoCollection('foundAssets')
+        getMongoCollectionSafe('missingPersons'),
+        getMongoCollectionSafe('foundPersons'),
+        getMongoCollectionSafe('lostAssets'),
+        getMongoCollectionSafe('foundAssets')
       ]);
-      const [mDocs, fDocs, laDocs, faDocs] = await Promise.all([
-        mCol?.find({}).limit(150).toArray() || [],
-        fCol?.find({}).limit(150).toArray() || [],
-        laCol?.find({}).limit(150).toArray() || [],
-        faCol?.find({}).limit(150).toArray() || []
-      ]);
-      liveMissing = mDocs.map((d) => serializeMongoDoc(d));
-      liveFound = fDocs.map((d) => serializeMongoDoc(d));
-      liveLostAssets = laDocs.map((d) => serializeMongoDoc(d));
-      liveFoundAssets = faDocs.map((d) => serializeMongoDoc(d));
-      if (authorized) {
-        const rcCol = await getMongoCollection('restrictedRecoveryCases');
-        const rcDocs = (await rcCol?.find({}).limit(100).toArray()) || [];
-        liveRestricted = rcDocs.map((d) => serializeMongoDoc(d));
+      if (mCol && fCol && laCol && faCol) {
+        const [mDocs, fDocs, laDocs, faDocs] = await Promise.all([
+          mCol.find({}).limit(150).toArray() || [],
+          fCol.find({}).limit(150).toArray() || [],
+          laCol.find({}).limit(150).toArray() || [],
+          faCol.find({}).limit(150).toArray() || []
+        ]);
+        liveMissing = mDocs.map((d) => serializeMongoDoc(d));
+        liveFound = fDocs.map((d) => serializeMongoDoc(d));
+        liveLostAssets = laDocs.map((d) => serializeMongoDoc(d));
+        liveFoundAssets = faDocs.map((d) => serializeMongoDoc(d));
+        if (authorized) {
+          const rcCol = await getMongoCollectionSafe('restrictedRecoveryCases');
+          const rcDocs = (await rcCol?.find({}).limit(100).toArray()) || [];
+          liveRestricted = rcDocs.map((d) => serializeMongoDoc(d));
+        }
       }
-    } else {
-      [liveMissing, liveFound, liveLostAssets, liveFoundAssets] = await Promise.all([
-        listCollectionRest('missingPersons', token),
-        listCollectionRest('foundPersons', token),
-        listCollectionRest('lostAssets', token),
-        listCollectionRest('foundAssets', token)
-      ]);
     }
 
     const missing = Array.isArray(body.missingPersons) && body.missingPersons.length ? body.missingPersons : liveMissing || [];
@@ -94,9 +87,6 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
     }
 
     if (authorized) {
-      if (!liveRestricted && !isMongoConfigured()) {
-        liveRestricted = await listCollectionRest('restrictedRecoveryCases', token);
-      }
       const restricted =
         Array.isArray(body.restrictedRecoveryCases) && body.restrictedRecoveryCases.length
           ? body.restrictedRecoveryCases

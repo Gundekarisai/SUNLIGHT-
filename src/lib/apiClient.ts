@@ -1,5 +1,3 @@
-import { auth } from './firebase';
-
 export class ApiError extends Error {
   status: number;
   data?: any;
@@ -11,16 +9,12 @@ export class ApiError extends Error {
   }
 }
 
-async function buildAuthHeaders(extra?: HeadersInit): Promise<Record<string, string>> {
-  const token = auth?.currentUser ? await auth.currentUser.getIdToken() : null;
-  const headers: Record<string, string> = {
+function buildHeaders(extra?: HeadersInit): Record<string, string> {
+  return {
     'Content-Type': 'application/json',
+    'X-Requested-With': 'XMLHttpRequest',
     ...((extra as Record<string, string> | undefined) || {})
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
-  return headers;
 }
 
 export async function apiRequest<T = any>(
@@ -28,8 +22,11 @@ export async function apiRequest<T = any>(
   options: RequestInit = {}
 ): Promise<T | null> {
   try {
-    const headers = await buildAuthHeaders(options.headers);
-    const res = await fetch(path, { ...options, headers });
+    const res = await fetch(path, {
+      ...options,
+      credentials: 'include',
+      headers: buildHeaders(options.headers)
+    });
     if (!res.ok) return null;
     return (await res.json()) as T;
   } catch {
@@ -41,8 +38,11 @@ export async function apiRequestStrict<T = any>(
   path: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const headers = await buildAuthHeaders(options.headers);
-  const res = await fetch(path, { ...options, headers });
+  const res = await fetch(path, {
+    ...options,
+    credentials: 'include',
+    headers: buildHeaders(options.headers)
+  });
   let payload: any = null;
   try {
     payload = await res.json();

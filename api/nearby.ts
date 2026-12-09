@@ -1,7 +1,5 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { authenticateRequest } from './_lib/auth.js';
-import { listCollectionRest } from './_lib/firestoreRest.js';
-import { getMongoCollection, isMongoConfigured, serializeMongoDoc } from './_lib/mongodb.js';
+import { getMongoCollectionSafe, isMongoConfigured, serializeMongoDoc } from './_lib/mongodb.js';
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -40,11 +38,11 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
 
     if (isMongoConfigured()) {
       const [mCol, fCol, laCol, faCol, dCol] = await Promise.all([
-        getMongoCollection('missingPersons'),
-        getMongoCollection('foundPersons'),
-        getMongoCollection('lostAssets'),
-        getMongoCollection('foundAssets'),
-        getMongoCollection('disasters')
+        getMongoCollectionSafe('missingPersons'),
+        getMongoCollectionSafe('foundPersons'),
+        getMongoCollectionSafe('lostAssets'),
+        getMongoCollectionSafe('foundAssets'),
+        getMongoCollectionSafe('disasters')
       ]);
       const filter = disasterId && disasterId !== 'All' ? { disasterId } : {};
       const [mDocs, fDocs, laDocs, faDocs, dDocs] = await Promise.all([
@@ -59,21 +57,6 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
       lostAssets = laDocs.map((d) => sanitizePublic(serializeMongoDoc(d)!));
       foundAssets = faDocs.map((d) => sanitizePublic(serializeMongoDoc(d)!));
       disasters = dDocs.map((d) => serializeMongoDoc(d)!);
-    } else {
-      const ctx = await authenticateRequest(req);
-      const token = ctx?.token;
-      const [mDocs, fDocs, laDocs, faDocs, dDocs] = await Promise.all([
-        listCollectionRest('missingPersons', token),
-        listCollectionRest('foundPersons', token),
-        listCollectionRest('lostAssets', token),
-        listCollectionRest('foundAssets', token),
-        listCollectionRest('disasters', token)
-      ]);
-      missing = (mDocs || []).map(sanitizePublic);
-      found = (fDocs || []).map(sanitizePublic);
-      lostAssets = (laDocs || []).map(sanitizePublic);
-      foundAssets = (faDocs || []).map(sanitizePublic);
-      disasters = dDocs || [];
     }
 
     const useGeo = Number.isFinite(lat) && Number.isFinite(lng);

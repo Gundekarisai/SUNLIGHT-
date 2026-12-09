@@ -40,3 +40,52 @@
 .btn-secondary {
   @apply inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold text-slate-700 transition hover:bg-slate-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-slate-400 focus-visible:ring-offset-2 disabled:opacity-50 whitespace-nowrap shrink-0;
 }
+
+@keyframes sunlightFloat {
+  0%, 100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-2px);
+  }
+}
+
+@keyframes sunlightAura {
+  0%, 100% {
+    transform: scale(0.92);
+    opacity: 0.45;
+  }
+  50% {
+    transform: scale(1.14);
+    opacity: 0.85;
+  }
+}
+
+@keyframes sunlightRaysSpin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.sunlight-logo-float {
+  animation: sunlightFloat 4s ease-in-out infinite;
+}
+
+.sunlight-logo-aura {
+  animation: sunlightAura 3.6s ease-in-out infinite;
+}
+
+.sunlight-logo-rays {
+  animation: sunlightRaysSpin 24s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sunlight-logo-float,
+  .sunlight-logo-aura,
+  .sunlight-logo-rays {
+    animation: none;
+  }
+}

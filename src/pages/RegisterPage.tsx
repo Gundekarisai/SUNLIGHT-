@@ -3,7 +3,7 @@ import { Shield } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 
 export const RegisterPage: React.FC = () => {
-  const { registerWithEmail, loginWithGoogle, navigate } = useApp();
+  const { registerWithEmail, navigate } = useApp();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -40,14 +40,6 @@ export const RegisterPage: React.FC = () => {
         {error && (
           <div className="mt-4 rounded-lg bg-red-50 border border-red-200 p-3 text-xs text-red-700">{error}</div>
         )}
-
-        <button
-          type="button"
-          onClick={() => loginWithGoogle().catch((e) => setError(e?.message || 'Google sign-in failed'))}
-          className="mt-4 w-full btn-secondary justify-center"
-        >
-          Sign Up with Google
-        </button>
 
         <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>

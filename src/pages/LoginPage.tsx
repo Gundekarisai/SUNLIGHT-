@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { KeyRound, ShieldCheck } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DemoBadge } from '../components/UiPrimitives';
 
 export const LoginPage: React.FC = () => {
-  const { loginWithGoogle, loginWithEmail, resetPassword, loginDemoAccount, store, navigate } = useApp();
+  const { loginWithEmail, loginDemoAccount, store, navigate } = useApp();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -23,18 +23,6 @@ export const LoginPage: React.FC = () => {
     }
   };
 
-  const handleGoogle = async () => {
-    setError('');
-    setLoading(true);
-    try {
-      await loginWithGoogle();
-    } catch (err: any) {
-      setError(err?.message || 'Google sign-in failed');
-    } finally {
-      setLoading(false);
-    }
-  };
-
   return (
     <div className="mx-auto max-w-4xl px-4 py-10 grid md:grid-cols-2 gap-8">
       <div className="command-card p-6">
@@ -45,22 +33,7 @@ export const LoginPage: React.FC = () => {
           <div className="mt-4 rounded-lg bg-red-50 border border-red-200 p-3 text-xs text-red-700">{error}</div>
         )}
 
-        <button
-          type="button"
-          onClick={handleGoogle}
-          disabled={loading}
-          className="mt-5 w-full btn-secondary justify-center"
-        >
-          Continue with Google Account
-        </button>
-
-        <div className="my-4 flex items-center gap-3 text-xs text-slate-400">
-          <div className="h-px flex-1 bg-slate-200" />
-          <span>or sign in with email</span>
-          <div className="h-px flex-1 bg-slate-200" />
-        </div>
-
-        <form onSubmit={handleSubmit} className="space-y-4">
+        <form onSubmit={handleSubmit} className="mt-5 space-y-4">
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
             <input
@@ -88,19 +61,11 @@ export const LoginPage: React.FC = () => {
           </button>
         </form>
 
-        <div className="mt-4 flex items-center justify-between text-xs">
-          <button
-            type="button"
-            onClick={() => email && resetPassword(email)}
-            className="text-orange-600 font-semibold hover:underline inline-flex items-center gap-1"
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            Reset Password
-          </button>
+        <div className="mt-4 flex items-center justify-end text-xs">
           <button
             type="button"
             onClick={() => navigate('/register')}
-            className="text-slate-600 font-semibold hover:underline"
+            className="text-orange-600 font-semibold hover:underline"
           >
             Create Account
           </button>

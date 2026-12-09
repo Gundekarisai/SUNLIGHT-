@@ -1,8 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { authenticateRequest } from './_lib/auth.js';
-import { listCollectionRest } from './_lib/firestoreRest.js';
 import { normalizePlate, normalizeText } from './_lib/matching.js';
-import { getMongoCollection, isMongoConfigured, serializeMongoDoc } from './_lib/mongodb.js';
+import { getMongoCollectionSafe, isMongoConfigured, serializeMongoDoc } from './_lib/mongodb.js';
 
 function sanitizePublicRecord(doc: Record<string, any>) {
   const { reporterPhone, reporterEmail, privateContact, ...safe } = doc;
@@ -14,8 +12,6 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const ctx = await authenticateRequest(req);
-  const token = ctx?.token;
   const q = normalizeText(req.query?.q || '');
   const plateQ = normalizePlate(req.query?.q || '');
   const tab = String(req.query?.tab || 'all');
@@ -28,10 +24,10 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
 
     if (isMongoConfigured()) {
       const [mCol, fCol, laCol, faCol] = await Promise.all([
-        getMongoCollection('missingPersons'),
-        getMongoCollection('foundPersons'),
-        getMongoCollection('lostAssets'),
-        getMongoCollection('foundAssets')
+        getMongoCollectionSafe('missingPersons'),
+        getMongoCollectionSafe('foundPersons'),
+        getMongoCollectionSafe('lostAssets'),
+        getMongoCollectionSafe('foundAssets')
       ]);
       const [mRaw, fRaw, laRaw, faRaw] = await Promise.all([
         mCol?.find({}).sort({ createdAt: -1 }).limit(150).toArray() || [],
@@ -43,17 +39,6 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
       foundDocs = fRaw.map((d) => serializeMongoDoc(d)!);
       lostDocs = laRaw.map((d) => serializeMongoDoc(d)!);
       foundAssetDocs = faRaw.map((d) => serializeMongoDoc(d)!);
-    } else {
-      const [mRest, fRest, laRest, faRest] = await Promise.all([
-        listCollectionRest('missingPersons', token),
-        listCollectionRest('foundPersons', token),
-        listCollectionRest('lostAssets', token),
-        listCollectionRest('foundAssets', token)
-      ]);
-      missingDocs = mRest || [];
-      foundDocs = fRest || [];
-      lostDocs = laRest || [];
-      foundAssetDocs = faRest || [];
     }
 
     const matchesQuery = (obj: Record<string, any>, isVehicle = false) => {

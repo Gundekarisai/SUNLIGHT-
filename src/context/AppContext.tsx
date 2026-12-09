@@ -1,28 +1,14 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
-import {
-  createUserWithEmailAndPassword,
-  onAuthStateChanged,
-  sendPasswordResetEmail,
-  signInWithEmailAndPassword,
-  signInWithPopup,
-  signOut
-} from 'firebase/auth';
-import { doc, getDoc, setDoc } from 'firebase/firestore';
-import { auth, db, googleProvider, isFirebaseConfigured } from '../lib/firebase';
 import { ApiError, apiRequest, apiRequestStrict } from '../lib/apiClient';
 import { computeAssetMatch, computePersonMatch, computeRestrictedMatch } from '../lib/matchingClient';
 import {
   fetchBackendAdminData,
   fetchBackendAllReports,
   fetchBackendNotifications,
-  fetchLiveFirestoreCollections,
   generateCaseId,
   loadLocalStore,
-  persistDocument,
-  persistPrivateContact,
   resetLocalDemoStore,
   saveLocalStore,
-  updateFirestoreDoc,
   type ResqnetStore
 } from '../services/dataService';
 import type {
@@ -74,12 +60,10 @@ interface AppContextValue {
   closeConfirm: () => void;
   isAuthorizedResponder: boolean;
   isAdmin: boolean;
-  loginWithGoogle: () => Promise<void>;
   loginWithEmail: (email: string, password: string) => Promise<void>;
   registerWithEmail: (name: string, email: string, password: string, wantVolunteer?: boolean) => Promise<void>;
   loginDemoAccount: (uid: string) => void;
   logout: () => Promise<void>;
-  resetPassword: (email: string) => Promise<void>;
   updateOwnProfile: (updates: Partial<Pick<UserProfile, 'name' | 'phone' | 'location' | 'organization' | 'language'>>) => Promise<void>;
   createMissingReport: (
     input: Omit<MissingPersonReport, 'id' | 'caseId' | 'status' | 'createdBy' | 'createdAt' | 'updatedAt'>
@@ -124,7 +108,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return null;
     }
   });
-  const [authLoading, setAuthLoading] = useState(isFirebaseConfigured);
+  const [authLoading, setAuthLoading] = useState(true);
   const [language, setLanguageState] = useState<Language>(
     () => (localStorage.getItem('resqnet_lang') as Language) || 'en'
   );
@@ -179,51 +163,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   );
   const isAdmin = Boolean(user && user.role === 'admin');
   const isExplicitDemo = Boolean(user?.isDemo);
-  const isDemoSession = Boolean(isExplicitDemo || (!backendConnected && (!isFirebaseConfigured || !user)));
+  const isDemoSession = Boolean(isExplicitDemo || (!backendConnected && !user));
 
   useEffect(() => {
-    if (!isFirebaseConfigured || !auth || !db) {
-      setAuthLoading(false);
-      return;
-    }
-    const unsub = onAuthStateChanged(auth, async (fbUser) => {
-      if (!fbUser) {
-        setAuthLoading(false);
-        return;
-      }
-      localStorage.removeItem('resqnet_demo_user');
+    let cancelled = false;
+    const restoreSession = async () => {
       try {
-        const snap = await getDoc(doc(db!, 'users', fbUser.uid));
-        let resolvedUser: UserProfile;
-        if (snap.exists()) {
-          const data = snap.data() as Omit<UserProfile, 'uid'>;
-          resolvedUser = { uid: fbUser.uid, ...data };
-        } else {
-          const isBootAdmin = fbUser.email === 'saigundekari@gmail.com' && fbUser.emailVerified;
-          const profile: UserProfile = {
-            uid: fbUser.uid,
-            name: fbUser.displayName || fbUser.email?.split('@')[0] || 'User',
-            email: fbUser.email || '',
-            role: 'public',
-            verified: false,
-            createdAt: new Date().toISOString()
-          };
-          await setDoc(doc(db!, 'users', fbUser.uid), profile);
-          resolvedUser = isBootAdmin ? { ...profile, role: 'admin', verified: true } : profile;
+        const res = await apiRequest<{ user: UserProfile | null }>('/api/auth');
+        if (!cancelled && res?.user) {
+          localStorage.removeItem('resqnet_demo_user');
+          setUser(res.user);
         }
-        setUser(resolvedUser);
-        // Sync user identity safely to MongoDB when configured
-        void apiRequest('/api/reports', {
-          method: 'POST',
-          body: JSON.stringify({ collection: 'users', data: { name: resolvedUser.name } })
-        });
-      } catch {
-        pushToast('Unable to load user profile', 'error');
       } finally {
-        setAuthLoading(false);
+        if (!cancelled) setAuthLoading(false);
       }
-    });
-    return () => unsub();
+    };
+    void restoreSession();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   useEffect(() => {
@@ -268,27 +226,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           setLoadingData(false);
           return;
         }
-
-        if (isFirebaseConfigured && user && !user.isDemo) {
-          const live = await fetchLiveFirestoreCollections(user.uid, isAuthorizedResponder, isAdmin);
-          if (!cancelled && live) {
-            setStore((prev) => ({
-              ...prev,
-              disasters: live.disasters?.length ? live.disasters : prev.disasters,
-              missingPersons: live.missingPersons?.length ? live.missingPersons : prev.missingPersons,
-              foundPersons: live.foundPersons?.length ? live.foundPersons : prev.foundPersons,
-              lostAssets: live.lostAssets?.length ? live.lostAssets : prev.lostAssets,
-              foundAssets: live.foundAssets?.length ? live.foundAssets : prev.foundAssets,
-              potentialMatches: live.potentialMatches?.length ? live.potentialMatches : prev.potentialMatches,
-              restrictedRecoveryCases: live.restrictedRecoveryCases || prev.restrictedRecoveryCases,
-              volunteers: live.volunteers?.length ? live.volunteers : prev.volunteers,
-              responseTasks: live.responseTasks?.length ? live.responseTasks : prev.responseTasks,
-              notifications: live.notifications?.length ? live.notifications : prev.notifications,
-              auditLogs: live.auditLogs?.length ? live.auditLogs : prev.auditLogs,
-              users: live.users?.length ? live.users : prev.users
-            }));
-          }
-        }
       } finally {
         if (!cancelled) setLoadingData(false);
       }
@@ -308,67 +245,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const loginWithGoogle = async () => {
-    if (!isFirebaseConfigured || !auth || !googleProvider) {
-      throw new Error('Firebase Auth is not configured. Use Demo Accounts below.');
-    }
-    localStorage.removeItem('resqnet_demo_user');
-    await signInWithPopup(auth, googleProvider);
-    pushToast('Signed in with Google', 'success');
-    navigate('/dashboard');
-  };
-
   const loginWithEmail = async (email: string, password: string) => {
-    if (!isFirebaseConfigured || !auth) {
-      const found = store.users.find((u) => u.email.toLowerCase() === email.toLowerCase());
-      if (found) {
-        setUser(found);
-        localStorage.setItem('resqnet_demo_user', JSON.stringify(found));
-        pushToast(`Signed in to Demo Account: ${found.name}`, 'success');
-        navigate('/dashboard');
-        return;
-      }
-      throw new Error('Select a Demo Account or sign in with Google.');
-    }
+    const res = await apiRequestStrict<{ user: UserProfile; message?: string }>('/api/auth', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'login', email, password })
+    });
     localStorage.removeItem('resqnet_demo_user');
-    await signInWithEmailAndPassword(auth, email, password);
-    pushToast('Signed in successfully', 'success');
+    setUser(res.user);
+    pushToast(res.message || 'Signed in successfully.', 'success');
     navigate('/dashboard');
   };
 
   const registerWithEmail = async (name: string, email: string, password: string, wantVolunteer = false) => {
-    if (!isFirebaseConfigured || !auth || !db) {
-      const newProfile: UserProfile = {
-        uid: `demo-user-${Date.now()}`,
-        name,
-        email,
-        role: wantVolunteer ? 'volunteer' : 'public',
-        verified: false,
-        createdAt: new Date().toISOString(),
-        isDemo: true
-      };
-      updateStore((s) => ({ ...s, users: [newProfile, ...s.users] }));
-      setUser(newProfile);
-      localStorage.setItem('resqnet_demo_user', JSON.stringify(newProfile));
-      pushToast('Registered in Demo Workspace (Public role)', 'success');
-      navigate('/dashboard');
-      return;
-    }
-
-    const cred = await createUserWithEmailAndPassword(auth, email, password);
-    // Security rules strictly require role == 'public' and verified == false on user creation
-    const profile: UserProfile = {
-      uid: cred.user.uid,
-      name,
-      email,
-      role: 'public',
-      verified: false,
-      createdAt: new Date().toISOString()
-    };
-    await setDoc(doc(db, 'users', cred.user.uid), profile);
-    setUser(profile);
-    pushToast('Account created successfully', 'success');
-    navigate('/dashboard');
+    const res = await apiRequestStrict<{ user: UserProfile; message?: string }>('/api/auth', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'register', name, email, password, wantVolunteer })
+    });
+    localStorage.removeItem('resqnet_demo_user');
+    setUser(res.user);
+    pushToast(res.message || 'Account created successfully.', 'success');
+    navigate(wantVolunteer ? '/volunteers' : '/dashboard');
   };
 
   const loginDemoAccount = (uid: string) => {
@@ -382,28 +278,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const logout = async () => {
     localStorage.removeItem('resqnet_demo_user');
-    if (isFirebaseConfigured && auth?.currentUser) {
-      await signOut(auth);
-    }
+    await apiRequest('/api/auth', {
+      method: 'POST',
+      body: JSON.stringify({ action: 'logout' })
+    });
     setUser(null);
     pushToast('Signed out', 'info');
     navigate('/');
   };
 
-  const resetPassword = async (email: string) => {
-    if (!isFirebaseConfigured || !auth) {
-      pushToast(`Demo password reset simulated for ${email}`, 'info');
-      return;
-    }
-    await sendPasswordResetEmail(auth, email);
-    pushToast('Password reset email sent', 'success');
-  };
-
   const updateOwnProfile: AppContextValue['updateOwnProfile'] = async (updates) => {
     if (!user) return;
     const updatedAt = new Date().toISOString();
-    if (!user.isDemo && isFirebaseConfigured) {
-      await updateFirestoreDoc('users', user.uid, { ...updates, updatedAt });
+    if (!user.isDemo) {
+      const res = await apiRequest<{ user: UserProfile | null }>('/api/auth', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'update-profile', ...updates })
+      });
+      if (res?.user) {
+        setUser(res.user);
+        updateStore((s) => ({
+          ...s,
+          users: s.users.map((u) => (u.uid === user.uid ? res.user! : u))
+        }));
+        pushToast('Profile updated', 'success');
+        return;
+      }
     }
     const nextUser = { ...user, ...updates, updatedAt };
     setUser(nextUser);
@@ -421,7 +321,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: `notif-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
       read: false,
       createdAt: new Date().toISOString(),
-      isDemo: isExplicitDemo || (!backendConnected && !isFirebaseConfigured)
+      isDemo: isExplicitDemo || !backendConnected
     };
     if (!isExplicitDemo && (backendConnected || user)) {
       const apiSaved = await apiRequest<AppNotification>('/api/notifications', {
@@ -430,8 +330,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       });
       if (apiSaved?.id) {
         record.id = apiSaved.id;
-      } else if (!backendConnected && isFirebaseConfigured && user) {
-        record.id = await persistDocument('notifications', record);
       }
     }
     updateStore((s) => ({ ...s, notifications: [record, ...s.notifications] }));
@@ -497,15 +395,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (created?.id) {
         id = created.id;
         setBackendConnected(true);
-      } else if (isFirebaseConfigured && user) {
-        const { reporterPhone: _p, reporterEmail: _e, ...fbPublic } = draftPayload;
-        id = await persistDocument('missingPersons', { ...fbPublic, isDemo: false });
-        await persistPrivateContact('missingPersons', id, {
-          reporterPhone: reporterPhone || '',
-          reporterEmail: reporterEmail || '',
-          createdBy: user.uid,
-          updatedAt: now
-        });
       }
     }
 
@@ -560,10 +449,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const updatedAt = new Date().toISOString();
     const { reporterPhone: _p, reporterEmail: _e, ...safeUpdates } = updates;
     if (!isExplicitDemo) {
-      const patched = await patchOnBackend('missingPersons', id, safeUpdates);
-      if (!patched && isFirebaseConfigured && user) {
-        await updateFirestoreDoc('missingPersons', id, { ...safeUpdates, updatedAt });
-      }
+      await patchOnBackend('missingPersons', id, safeUpdates);
     }
     updateStore((s) => ({
       ...s,
@@ -591,8 +477,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (created?.id) {
         id = created.id;
         setBackendConnected(true);
-      } else if (isFirebaseConfigured && user) {
-        id = await persistDocument('foundPersons', draft);
       }
     }
 
@@ -634,10 +518,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateFoundStatus = async (id: string, status: FoundPersonReport['status']) => {
     const updatedAt = new Date().toISOString();
     if (!isExplicitDemo) {
-      const patched = await patchOnBackend('foundPersons', id, { status });
-      if (!patched && isFirebaseConfigured && user) {
-        await updateFirestoreDoc('foundPersons', id, { status, updatedAt });
-      }
+      await patchOnBackend('foundPersons', id, { status });
     }
     updateStore((s) => ({
       ...s,
@@ -664,8 +545,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (created?.id) {
         id = created.id;
         setBackendConnected(true);
-      } else if (isFirebaseConfigured && user) {
-        id = await persistDocument('restrictedRecoveryCases', draft);
       }
     }
 
@@ -680,9 +559,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       timestamp: now,
       isDemo: isExplicitDemo
     };
-    if (!isExplicitDemo && !backendConnected && isFirebaseConfigured && user) {
-      await persistDocument('auditLogs', log);
-    }
 
     const restrictedMatches: MatchCandidate[] = [];
     for (const m of store.missingPersons) {
@@ -730,13 +606,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isDemo: isExplicitDemo
     };
     if (!isExplicitDemo) {
-      const logged = await apiRequest('/api/admin', {
+      await apiRequest('/api/admin', {
         method: 'POST',
         body: JSON.stringify({ action: 'log-restricted-access', caseId })
       });
-      if (!logged && isFirebaseConfigured) {
-        await persistDocument('auditLogs', entry);
-      }
     }
     updateStore((s) => ({ ...s, auditLogs: [entry, ...s.auditLogs.slice(0, 49)] }));
   };
@@ -764,16 +637,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (created?.id) {
         id = created.id;
         setBackendConnected(true);
-      } else if (isFirebaseConfigured && user) {
-        const { privateContact: _pc, ...fbPublic } = draftPayload;
-        id = await persistDocument(col, fbPublic);
-        if (input.direction === 'lost' && privateContact) {
-          await persistPrivateContact('lostAssets', id, {
-            privateContact,
-            createdBy: user.uid,
-            updatedAt: now
-          });
-        }
       }
     }
 
@@ -912,10 +775,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const updatedAt = new Date().toISOString();
     if (!isExplicitDemo) {
-      const patched = await patchOnBackend('potentialMatches', matchId, { status });
-      if (!patched && isFirebaseConfigured && user) {
-        await updateFirestoreDoc('potentialMatches', matchId, { status });
-      }
+      await patchOnBackend('potentialMatches', matchId, { status });
     }
 
     updateStore((s) => {
@@ -971,10 +831,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const id = `dis-${Date.now()}`;
     const record: DisasterEvent = { ...input, id, isDemo: isExplicitDemo };
     if (!isExplicitDemo) {
-      const created = await persistToBackend<DisasterEvent>('disasters', record);
-      if (!created && isFirebaseConfigured && user) {
-        await persistDocument('disasters', record, id);
-      }
+      await persistToBackend<DisasterEvent>('disasters', record);
     }
     updateStore((s) => ({ ...s, disasters: [record, ...s.disasters] }));
     pushToast(`Disaster event "${record.name}" created`, 'success');
@@ -990,10 +847,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isDemo: isExplicitDemo
     };
     if (!isExplicitDemo) {
-      const created = await persistToBackend<VolunteerProfile>('volunteers', { ...record, id: uid });
-      if (!created && isFirebaseConfigured && user) {
-        await persistDocument('volunteers', record, uid);
-      }
+      await persistToBackend<VolunteerProfile>('volunteers', { ...record, id: uid });
     }
     updateStore((s) => {
       const exists = s.volunteers.some((v) => v.uid === uid);
@@ -1017,8 +871,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const created = await persistToBackend<ResponseTask>('responseTasks', record);
       if (created?.id) {
         record.id = created.id;
-      } else if (isFirebaseConfigured && user) {
-        record.id = await persistDocument('responseTasks', record);
       }
     }
     updateStore((s) => ({ ...s, responseTasks: [record, ...s.responseTasks] }));
@@ -1035,10 +887,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateTaskStatus = async (id: string, status: ResponseTask['status']) => {
     if (!isExplicitDemo) {
-      const patched = await patchOnBackend('responseTasks', id, { status });
-      if (!patched && isFirebaseConfigured && user) {
-        await updateFirestoreDoc('responseTasks', id, { status });
-      }
+      await patchOnBackend('responseTasks', id, { status });
     }
     updateStore((s) => ({
       ...s,
@@ -1050,13 +899,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const verifyResponder = async (uid: string, role: UserRole, verified: boolean) => {
     if (!isAdmin) return;
     if (!isExplicitDemo) {
-      const apiRes = await apiRequest('/api/admin', {
+      await apiRequest('/api/admin', {
         method: 'PATCH',
         body: JSON.stringify({ action: 'verify-responder', uid, role, verified })
       });
-      if (!apiRes && isFirebaseConfigured) {
-        await updateFirestoreDoc('users', uid, { role, verified, updatedAt: new Date().toISOString() });
-      }
     }
     const log: AuditLog = {
       id: `log-${Date.now()}`,
@@ -1067,9 +913,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       timestamp: new Date().toISOString(),
       isDemo: isExplicitDemo
     };
-    if (!isExplicitDemo && !backendConnected && isFirebaseConfigured) {
-      await persistDocument('auditLogs', log);
-    }
     updateStore((s) => ({
       ...s,
       users: s.users.map((u) => (u.uid === uid ? { ...u, role, verified } : u)),
@@ -1080,13 +923,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const markNotificationRead = async (id: string) => {
     if (!isExplicitDemo) {
-      const res = await apiRequest('/api/notifications', {
+      await apiRequest('/api/notifications', {
         method: 'PATCH',
         body: JSON.stringify({ id })
       });
-      if (!res && isFirebaseConfigured && user) {
-        await updateFirestoreDoc('notifications', id, { read: true });
-      }
     }
     updateStore((s) => ({
       ...s,
@@ -1160,12 +1000,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         closeConfirm,
         isAuthorizedResponder,
         isAdmin,
-        loginWithGoogle,
         loginWithEmail,
         registerWithEmail,
         loginDemoAccount,
         logout,
-        resetPassword,
         updateOwnProfile,
         createMissingReport,
         updateMissingReport,

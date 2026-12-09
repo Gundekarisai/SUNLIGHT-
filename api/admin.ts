@@ -1,7 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateRequest, isAuthorizedResponder, requireAuth } from './_lib/auth.js';
-import { createDocumentRest, patchDocumentRest } from './_lib/firestoreRest.js';
-import { getMongoCollection, isMongoConfigured, serializeMongoDoc } from './_lib/mongodb.js';
+import { getMongoCollection, getMongoCollectionSafe, isMongoConfigured, serializeMongoDoc } from './_lib/mongodb.js';
 
 export default async function handler(req: VercelRequest | any, res: VercelResponse | any) {
   const ctx = await authenticateRequest(req);
@@ -16,11 +15,11 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
       if (!mongoReady) return res.status(200).json({ users: [], auditLogs: [] });
 
       const [usersCol, logsCol] = await Promise.all([
-        getMongoCollection('users'),
-        getMongoCollection('auditLogs')
+        getMongoCollectionSafe('users'),
+        getMongoCollectionSafe('auditLogs')
       ]);
       const [usersRaw, logsRaw] = await Promise.all([
-        usersCol?.find({}).limit(150).toArray() || [],
+        usersCol?.find({}, { projection: { passwordHash: 0 } }).limit(150).toArray() || [],
         logsCol?.find({}).sort({ timestamp: -1 }).limit(150).toArray() || []
       ]);
       return res.status(200).json({
@@ -46,8 +45,7 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
         await logsCol?.insertOne(entry);
         return res.status(201).json({ logged: true });
       }
-      await createDocumentRest('auditLogs', entry, ctx.token);
-      return res.status(201).json({ logged: true });
+      return res.status(201).json({ logged: false });
     }
 
     if (ctx.role !== 'admin') {
@@ -83,17 +81,17 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
         return res.status(200).json({ uid: targetUid, role, verified });
       }
 
-      const updated = await patchDocumentRest('users', targetUid, { role, verified }, ctx.token);
-      if (!updated) {
-        return res.status(403).json({ error: 'Role update rejected' });
-      }
-      await createDocumentRest('auditLogs', logEntry, ctx.token);
-      return res.status(200).json({ uid: targetUid, role, verified });
+      return res.status(503).json({ error: 'MongoDB Atlas is not configured (MONGODB_URI missing)' });
     }
 
     return res.status(400).json({ error: 'Unsupported admin action' });
-  } catch (err) {
-    console.error('Admin API error:', err);
+  } catch (err: any) {
+    const name = String(err?.name || '');
+    const msg = String(err?.message || '');
+    if (name.includes('Mongo') || msg.includes('tlsv1') || msg.includes('SSL') || msg.includes('Server selection')) {
+      return res.status(503).json({ error: 'MongoDB Atlas temporarily unreachable' });
+    }
+    console.error('Admin API error:', err?.message || err);
     return res.status(500).json({ error: 'Admin operation failed' });
   }
 }

@@ -1,146 +1,163 @@
-import fs from 'fs';
-import path from 'path';
+import crypto from 'crypto';
+import jwt from 'jsonwebtoken';
 import type { VercelRequest, VercelResponse } from '@vercel/node';
+import { getMongoCollectionSafe, isMongoConfigured } from './mongodb.js';
 
 export type ServerRole = 'public' | 'volunteer' | 'responder' | 'admin';
 
 export interface AuthContext {
   uid: string;
   email: string;
-  emailVerified: boolean;
+  role: ServerRole;
+  verified: boolean;
   token: string;
+}
+
+export interface JwtPayload {
+  uid: string;
+  email: string;
   role: ServerRole;
   verified: boolean;
 }
 
-interface FirebaseAppletConfig {
-  projectId?: string;
-  apiKey?: string;
-  firestoreDatabaseId?: string;
+export const SESSION_COOKIE_NAME = 'sunlight_session';
+const SESSION_MAX_AGE_SECONDS = 7 * 24 * 60 * 60; // 7 days
+
+declare global {
+  // eslint-disable-next-line no-var
+  var __sunlightJwtSecret: string | undefined;
 }
 
-let cachedConfig: FirebaseAppletConfig | null = null;
+function getJwtSecret(): string {
+  if (process.env.JWT_SECRET && process.env.JWT_SECRET.trim().length >= 16) {
+    return process.env.JWT_SECRET.trim();
+  }
+  if (!globalThis.__sunlightJwtSecret) {
+    globalThis.__sunlightJwtSecret = crypto.randomBytes(32).toString('hex');
+  }
+  return globalThis.__sunlightJwtSecret;
+}
 
-export function getFirebaseServerConfig(): FirebaseAppletConfig {
-  if (cachedConfig) return cachedConfig;
+export function signSessionToken(payload: JwtPayload): string {
+  return jwt.sign(payload, getJwtSecret(), { expiresIn: SESSION_MAX_AGE_SECONDS });
+}
 
-  let fileConfig: FirebaseAppletConfig = {};
+export function verifySessionToken(token: string): JwtPayload | null {
   try {
-    const configPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(configPath)) {
-      fileConfig = JSON.parse(fs.readFileSync(configPath, 'utf-8')) as FirebaseAppletConfig;
-    }
+    const decoded = jwt.verify(token, getJwtSecret()) as JwtPayload;
+    if (!decoded?.uid || !decoded?.email) return null;
+    return {
+      uid: String(decoded.uid),
+      email: String(decoded.email),
+      role: (decoded.role as ServerRole) || 'public',
+      verified: Boolean(decoded.verified)
+    };
   } catch {
-    fileConfig = {};
+    return null;
   }
-
-  cachedConfig = {
-    projectId: process.env.VITE_FIREBASE_PROJECT_ID || fileConfig.projectId || '',
-    apiKey: process.env.VITE_FIREBASE_API_KEY || fileConfig.apiKey || '',
-    firestoreDatabaseId: process.env.VITE_FIREBASE_DATABASE_ID || fileConfig.firestoreDatabaseId || '(default)'
-  };
-  return cachedConfig;
 }
 
-function unwrapFirestoreValue(val: any): any {
-  if (!val || typeof val !== 'object') return undefined;
-  if ('stringValue' in val) return val.stringValue;
-  if ('booleanValue' in val) return val.booleanValue;
-  if ('integerValue' in val) return Number(val.integerValue);
-  if ('doubleValue' in val) return Number(val.doubleValue);
-  if ('nullValue' in val) return null;
-  if ('arrayValue' in val) return (val.arrayValue.values || []).map(unwrapFirestoreValue);
-  if ('mapValue' in val) {
-    const out: Record<string, any> = {};
-    for (const [k, v] of Object.entries(val.mapValue.fields || {})) {
-      out[k] = unwrapFirestoreValue(v);
+function isHttpsRequest(req: VercelRequest | any): boolean {
+  const proto = String(req?.headers?.['x-forwarded-proto'] || '').toLowerCase();
+  if (proto.includes('https')) return true;
+  const origin = String(req?.headers?.origin || req?.headers?.referer || '').toLowerCase();
+  if (origin.startsWith('https://')) return true;
+  if (req?.secure) return true;
+  if (process.env.VERCEL === '1' || process.env.NODE_ENV === 'production') return true;
+  return false;
+}
+
+export function setSessionCookie(res: VercelResponse | any, req: VercelRequest | any, token: string): void {
+  const https = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'Path=/',
+    `Max-Age=${SESSION_MAX_AGE_SECONDS}`,
+    'HttpOnly',
+    https ? 'SameSite=None' : 'SameSite=Lax'
+  ];
+  if (https) {
+    parts.push('Secure', 'Partitioned');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+export function clearSessionCookie(res: VercelResponse | any, req: VercelRequest | any): void {
+  const https = isHttpsRequest(req);
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'Path=/',
+    'Max-Age=0',
+    'HttpOnly',
+    https ? 'SameSite=None' : 'SameSite=Lax'
+  ];
+  if (https) {
+    parts.push('Secure', 'Partitioned');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function parseCookies(req: VercelRequest | any): Record<string, string> {
+  const raw = req?.headers?.cookie;
+  if (!raw || typeof raw !== 'string') return {};
+  const out: Record<string, string> = {};
+  for (const part of raw.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    if (key) {
+      try {
+        out[key] = decodeURIComponent(val);
+      } catch {
+        out[key] = val;
+      }
     }
-    return out;
-  }
-  return undefined;
-}
-
-export function unwrapFirestoreDoc(doc: any): Record<string, any> {
-  const out: Record<string, any> = {};
-  if (doc?.name) {
-    const parts = String(doc.name).split('/');
-    out.id = parts[parts.length - 1];
-  }
-  for (const [k, v] of Object.entries(doc?.fields || {})) {
-    out[k] = unwrapFirestoreValue(v);
   }
   return out;
 }
 
 export async function authenticateRequest(req: VercelRequest | any): Promise<AuthContext | null> {
-  const header = req.headers?.authorization;
-  if (!header || typeof header !== 'string' || !header.startsWith('Bearer ')) {
-    return null;
+  let token = '';
+  const authHeader = req?.headers?.authorization;
+  if (typeof authHeader === 'string' && authHeader.startsWith('Bearer ')) {
+    token = authHeader.slice(7).trim();
+  } else {
+    const cookies = parseCookies(req);
+    token = cookies[SESSION_COOKIE_NAME] || '';
   }
-  const token = header.slice(7).trim();
+
   if (!token) return null;
 
-  const cfg = getFirebaseServerConfig();
-  if (!cfg.apiKey || !cfg.projectId) return null;
+  const verifiedToken = verifySessionToken(token);
+  if (!verifiedToken) return null;
 
-  try {
-    // Verify Firebase ID token directly via Google Identity Toolkit
-    const lookupRes = await fetch(
-      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(cfg.apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ idToken: token })
-      }
-    );
-    if (!lookupRes.ok) return null;
-    const lookupJson = (await lookupRes.json()) as any;
-    const userRecord = lookupJson?.users?.[0];
-    if (!userRecord?.localId) return null;
+  let role: ServerRole = verifiedToken.role;
+  let verified = verifiedToken.verified;
 
-    const uid = String(userRecord.localId);
-    const email = String(userRecord.email || '');
-    const emailVerified = Boolean(userRecord.emailVerified);
-
-    let role: ServerRole = 'public';
-    let verified = false;
-
+  if (isMongoConfigured()) {
     try {
-      const { getMongoCollection, isMongoConfigured } = await import('./mongodb.js');
-      if (isMongoConfigured()) {
-        const usersCol = await getMongoCollection('users');
-        const userDoc = await usersCol?.findOne({ uid });
-        if (userDoc?.role) role = userDoc.role as ServerRole;
-        if (typeof userDoc?.verified === 'boolean') verified = userDoc.verified;
-      }
+      const usersCol = await getMongoCollectionSafe('users');
+      const userDoc = await usersCol?.findOne({ uid: verifiedToken.uid });
+      if (userDoc?.role) role = userDoc.role as ServerRole;
+      if (typeof userDoc?.verified === 'boolean') verified = userDoc.verified;
     } catch {
-      // Fall back cleanly to Firestore lookup
+      // Retain claims from signed JWT if DB read transiently fails
     }
-
-    if (role === 'public' && !verified) {
-      // Fetch trusted user role from Firestore using caller's verified token (enforces firestore.rules)
-      const dbId = cfg.firestoreDatabaseId || '(default)';
-      const userDocUrl = `https://firestore.googleapis.com/v1/projects/${encodeURIComponent(cfg.projectId)}/databases/${encodeURIComponent(dbId)}/documents/users/${encodeURIComponent(uid)}`;
-      const docRes = await fetch(userDocUrl, {
-        headers: { Authorization: `Bearer ${token}` }
-      });
-      if (docRes.ok) {
-        const docJson = await docRes.json();
-        const parsed = unwrapFirestoreDoc(docJson);
-        if (parsed.role) role = parsed.role as ServerRole;
-        verified = Boolean(parsed.verified);
-      }
-    }
-
-    if (email === 'saigundekari@gmail.com' && emailVerified) {
-      role = 'admin';
-      verified = true;
-    }
-
-    return { uid, email, emailVerified, token, role, verified };
-  } catch {
-    return null;
   }
+
+  if (verifiedToken.email.toLowerCase() === 'saigundekari@gmail.com') {
+    role = 'admin';
+    verified = true;
+  }
+
+  return {
+    uid: verifiedToken.uid,
+    email: verifiedToken.email,
+    role,
+    verified,
+    token
+  };
 }
 
 export function isAuthorizedResponder(ctx: AuthContext | null): boolean {

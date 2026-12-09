@@ -1,17 +1,4 @@
-import {
-  addDoc,
-  collection,
-  doc,
-  getDocs,
-  limit,
-  query,
-  setDoc,
-  updateDoc,
-  where
-} from 'firebase/firestore';
-import { getDownloadURL, ref, uploadBytes } from 'firebase/storage';
 import { ApiError, apiRequest, apiRequestStrict } from '../lib/apiClient';
-import { db, handleFirestoreError, isFirebaseConfigured, OperationType, storage } from '../lib/firebase';
 import {
   DEMO_ACCOUNTS,
   DEMO_AUDIT_LOGS,
@@ -172,24 +159,8 @@ export async function uploadReportImage(
     }
   }
 
-  // Fallback to Firebase Storage or compressed local data URL when Cloudinary isn't configured
-  if (!isFirebaseConfigured || !storage) {
-    return compressedDataUrl;
-  }
-
-  try {
-    const res = await fetch(compressedDataUrl);
-    const blob = await res.blob();
-    const path = `${folder}/${Date.now()}-${file.name.replace(/[^a-zA-Z0-9.-]/g, '_')}`;
-    const storageRef = ref(storage, path);
-    await uploadBytes(storageRef, blob, { contentType: 'image/jpeg' });
-    if (folder === 'restricted-recovery') {
-      return path;
-    }
-    return await getDownloadURL(storageRef);
-  } catch {
-    return compressedDataUrl;
-  }
+  // Fallback to compressed local data URL when Cloudinary isn't configured
+  return compressedDataUrl;
 }
 
 export async function fetchBackendAllReports(): Promise<{
@@ -245,126 +216,4 @@ export async function fetchBackendNotifications() {
 
 export async function fetchBackendAdminData() {
   return apiRequest<{ users?: UserProfile[]; auditLogs?: AuditLog[] }>('/api/admin');
-}
-
-export async function fetchLiveFirestoreCollections(
-  uid: string | undefined,
-  isAuthorizedResponder: boolean,
-  isAdmin: boolean
-): Promise<Partial<ResqnetStore> | null> {
-  if (!isFirebaseConfigured || !db) return null;
-  try {
-    const [disSnap, mpSnap, fpSnap, laSnap, faSnap] = await Promise.all([
-      getDocs(query(collection(db, 'disasters'), limit(50))),
-      getDocs(query(collection(db, 'missingPersons'), limit(100))),
-      getDocs(query(collection(db, 'foundPersons'), limit(100))),
-      getDocs(query(collection(db, 'lostAssets'), limit(100))),
-      getDocs(query(collection(db, 'foundAssets'), limit(100)))
-    ]);
-
-    const result: Partial<ResqnetStore> = {
-      disasters: disSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<DisasterEvent, 'id'>) })),
-      missingPersons: mpSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<MissingPersonReport, 'id'>) })),
-      foundPersons: fpSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<FoundPersonReport, 'id'>) })),
-      lostAssets: laSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AssetReport, 'id'>) })),
-      foundAssets: faSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AssetReport, 'id'>) }))
-    };
-
-    if (uid) {
-      const matchQuery = isAuthorizedResponder
-        ? query(collection(db, 'potentialMatches'), limit(100))
-        : query(collection(db, 'potentialMatches'), where('restricted', '==', false), limit(100));
-      const matchSnap = await getDocs(matchQuery);
-      result.potentialMatches = matchSnap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<MatchCandidate, 'id'>)
-      }));
-
-      const taskQuery = isAuthorizedResponder
-        ? query(collection(db, 'responseTasks'), limit(50))
-        : query(collection(db, 'responseTasks'), where('assignedTo', '==', uid), limit(50));
-      const taskSnap = await getDocs(taskQuery);
-      result.responseTasks = taskSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<ResponseTask, 'id'>) }));
-
-      const notifSnap = await getDocs(
-        query(collection(db, 'notifications'), where('userId', 'in', isAuthorizedResponder ? [uid, 'ALL', 'RESPONDERS'] : [uid, 'ALL']), limit(50))
-      );
-      result.notifications = notifSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AppNotification, 'id'>) }));
-    }
-
-    if (isAuthorizedResponder) {
-      const [rcSnap, volSnap] = await Promise.all([
-        getDocs(query(collection(db, 'restrictedRecoveryCases'), limit(100))),
-        getDocs(query(collection(db, 'volunteers'), limit(100)))
-      ]);
-      result.restrictedRecoveryCases = rcSnap.docs.map((d) => ({
-        id: d.id,
-        ...(d.data() as Omit<RestrictedRecoveryCase, 'id'>)
-      }));
-      result.volunteers = volSnap.docs.map((d) => ({ uid: d.id, ...(d.data() as Omit<VolunteerProfile, 'uid'>) }));
-    }
-
-    if (isAdmin) {
-      const [logSnap, usrSnap] = await Promise.all([
-        getDocs(query(collection(db, 'auditLogs'), limit(100))),
-        getDocs(query(collection(db, 'users'), limit(100)))
-      ]);
-      result.auditLogs = logSnap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<AuditLog, 'id'>) }));
-      result.users = usrSnap.docs.map((d) => ({ uid: d.id, ...(d.data() as Omit<UserProfile, 'uid'>) }));
-    }
-
-    return result;
-  } catch (err) {
-    console.warn('Firestore sync partial fallback:', err);
-    return null;
-  }
-}
-
-export async function persistDocument(
-  collectionName: string,
-  data: Record<string, any>,
-  explicitId?: string
-): Promise<string> {
-  const clean = stripUndefined(data);
-  if (isFirebaseConfigured && db) {
-    try {
-      if (explicitId) {
-        await setDoc(doc(db, collectionName, explicitId), clean, { merge: true });
-        return explicitId;
-      }
-      const refDoc = await addDoc(collection(db, collectionName), clean);
-      return refDoc.id;
-    } catch (error) {
-      handleFirestoreError(error, explicitId ? OperationType.WRITE : OperationType.CREATE, collectionName);
-    }
-  }
-  return explicitId || `${collectionName}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
-export async function persistPrivateContact(
-  parentCollection: 'missingPersons' | 'lostAssets',
-  parentId: string,
-  contactData: Record<string, any>
-): Promise<void> {
-  if (!isFirebaseConfigured || !db) return;
-  const clean = stripUndefined(contactData);
-  try {
-    await setDoc(doc(db, parentCollection, parentId, 'private', 'contact'), clean, { merge: true });
-  } catch (error) {
-    handleFirestoreError(error, OperationType.WRITE, `${parentCollection}/${parentId}/private/contact`);
-  }
-}
-
-export async function updateFirestoreDoc(
-  collectionName: string,
-  id: string,
-  updates: Record<string, any>
-): Promise<void> {
-  if (!isFirebaseConfigured || !db) return;
-  const clean = stripUndefined(updates);
-  try {
-    await updateDoc(doc(db, collectionName, id), clean);
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, `${collectionName}/${id}`);
-  }
 }

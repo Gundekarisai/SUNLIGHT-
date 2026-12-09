@@ -22,6 +22,7 @@ import {
 import { useApp } from '../context/AppContext';
 import { t } from '../i18n/translations';
 import type { Language } from '../types';
+import { HelpChatbot } from './HelpChatbot';
 import { ResqnetLogo } from './Logo';
 import { ConfirmModal } from './UiPrimitives';
 
@@ -137,6 +138,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
             </div>
           </div>
         </footer>
+        <HelpChatbot />
         <ToastStack toasts={toasts} />
         <ConfirmModal {...confirmState} onCancel={closeConfirm} />
       </div>
@@ -335,6 +337,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
         })}
       </nav>
 
+      <HelpChatbot />
       <ToastStack toasts={toasts} />
       <ConfirmModal {...confirmState} onCancel={closeConfirm} />
     </div>
@@ -342,7 +345,7 @@ export const AppLayout: React.FC<{ children: React.ReactNode }> = ({ children })
 };
 
 const ToastStack: React.FC<{ toasts: { id: string; title: string; type: string }[] }> = ({ toasts }) => (
-  <div className="fixed bottom-16 lg:bottom-5 right-4 z-50 space-y-2 max-w-sm">
+  <div className="fixed top-18 right-4 z-50 space-y-2 max-w-sm">
     {toasts.map((toast) => (
       <div
         key={toast.id}

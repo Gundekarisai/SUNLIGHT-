@@ -1,7 +1,12 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { authenticateRequest, isAuthorizedResponder, requireAuth } from './_lib/auth.js';
-import { createDocumentRest, patchDocumentRest } from './_lib/firestoreRest.js';
-import { getMongoCollection, isMongoConfigured, sanitizeMongoInput, serializeMongoDoc } from './_lib/mongodb.js';
+import {
+  getMongoCollection,
+  getMongoCollectionSafe,
+  isMongoConfigured,
+  sanitizeMongoInput,
+  serializeMongoDoc
+} from './_lib/mongodb.js';
 
 export default async function handler(req: VercelRequest | any, res: VercelResponse | any) {
   const ctx = await authenticateRequest(req);
@@ -18,8 +23,10 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
           ? [ctx.uid, 'ALL', 'RESPONDERS']
           : [ctx.uid, 'ALL']
         : ['ALL'];
-      const col = await getMongoCollection('notifications');
-      const docs = (await col?.find({ userId: { $in: allowedTargets } }).sort({ createdAt: -1 }).limit(60).toArray()) || [];
+      const col = await getMongoCollectionSafe('notifications');
+      const docs = col
+        ? (await col.find({ userId: { $in: allowedTargets } }).sort({ createdAt: -1 }).limit(60).toArray()) || []
+        : [];
       return res.status(200).json({ items: docs.map((d) => serializeMongoDoc(d)) });
     }
 
@@ -48,9 +55,7 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
         return res.status(201).json(payload);
       }
 
-      const created = await createDocumentRest('notifications', payload, ctx.token);
-      if (!created) return res.status(403).json({ error: 'Notification creation denied' });
-      return res.status(201).json(created);
+      return res.status(503).json({ error: 'MongoDB Atlas is not configured (MONGODB_URI missing)' });
     }
 
     if (req.method === 'PATCH') {
@@ -68,14 +73,17 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
         return res.status(200).json({ ...serializeMongoDoc(existing), read: true });
       }
 
-      const updated = await patchDocumentRest('notifications', id, { read: true }, ctx.token);
-      if (!updated) return res.status(403).json({ error: 'Notification update denied' });
-      return res.status(200).json(updated);
+      return res.status(503).json({ error: 'MongoDB Atlas is not configured (MONGODB_URI missing)' });
     }
 
     return res.status(405).json({ error: 'Method not allowed' });
-  } catch (err) {
-    console.error('Notifications API error:', err);
+  } catch (err: any) {
+    const name = String(err?.name || '');
+    const msg = String(err?.message || '');
+    if (name.includes('Mongo') || msg.includes('tlsv1') || msg.includes('SSL') || msg.includes('Server selection')) {
+      return res.status(503).json({ error: 'MongoDB Atlas temporarily unreachable' });
+    }
+    console.error('Notifications API error:', err?.message || err);
     return res.status(500).json({ error: 'Notification service failed' });
   }
 }

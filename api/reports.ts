@@ -1,8 +1,13 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { ObjectId } from 'mongodb';
 import { authenticateRequest, isAuthorizedResponder, requireAuth } from './_lib/auth.js';
-import { createDocumentRest, listCollectionRest, patchDocumentRest } from './_lib/firestoreRest.js';
-import { getMongoCollection, isMongoConfigured, sanitizeMongoInput, serializeMongoDoc } from './_lib/mongodb.js';
+import {
+  getMongoCollection,
+  getMongoCollectionSafe,
+  isMongoConfigured,
+  sanitizeMongoInput,
+  serializeMongoDoc
+} from './_lib/mongodb.js';
 
 const ALLOWED_COLLECTIONS = new Set([
   'missingPersons',
@@ -108,16 +113,17 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
       if (collection === 'all') {
         if (mongoReady) {
           const [mCol, fCol, laCol, faCol, dCol, vCol, tCol, pmCol] = await Promise.all([
-            getMongoCollection('missingPersons'),
-            getMongoCollection('foundPersons'),
-            getMongoCollection('lostAssets'),
-            getMongoCollection('foundAssets'),
-            getMongoCollection('disasters'),
-            getMongoCollection('volunteers'),
-            getMongoCollection('responseTasks'),
-            getMongoCollection('potentialMatches')
+            getMongoCollectionSafe('missingPersons'),
+            getMongoCollectionSafe('foundPersons'),
+            getMongoCollectionSafe('lostAssets'),
+            getMongoCollectionSafe('foundAssets'),
+            getMongoCollectionSafe('disasters'),
+            getMongoCollectionSafe('volunteers'),
+            getMongoCollectionSafe('responseTasks'),
+            getMongoCollectionSafe('potentialMatches')
           ]);
-          const matchFilter = authorized ? {} : { restricted: { $ne: true } };
+          if (mCol && fCol && laCol && faCol && dCol) {
+            const matchFilter = authorized ? {} : { restricted: { $ne: true } };
 
           const [mDocs, fDocs, laDocs, faDocs, dDocs, vDocs, tDocs, pmDocs] = await Promise.all([
             mCol?.find({}).sort({ createdAt: -1 }).limit(120).toArray() || [],
@@ -132,45 +138,37 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
             pmCol?.find(matchFilter).sort({ score: -1 }).limit(120).toArray() || []
           ]);
 
-          let restrictedDocs: Record<string, any>[] = [];
-          if (authorized) {
-            const rcCol = await getMongoCollection('restrictedRecoveryCases');
-            const rcRaw = (await rcCol?.find({}).sort({ createdAt: -1 }).limit(100).toArray()) || [];
-            restrictedDocs = rcRaw.map((d) => serializeMongoDoc(d)!);
-          }
+            let restrictedDocs: Record<string, any>[] = [];
+            if (authorized) {
+              const rcCol = await getMongoCollectionSafe('restrictedRecoveryCases');
+              const rcRaw = (await rcCol?.find({}).sort({ createdAt: -1 }).limit(100).toArray()) || [];
+              restrictedDocs = rcRaw.map((d) => serializeMongoDoc(d)!);
+            }
 
-          return res.status(200).json({
-            configured: true,
-            source: 'mongodb',
-            missingPersons: mDocs.map((d) => sanitizePublicRecord(serializeMongoDoc(d)!)),
-            foundPersons: fDocs.map((d) => sanitizePublicRecord(serializeMongoDoc(d)!)),
-            lostAssets: laDocs.map((d) => sanitizePublicRecord(serializeMongoDoc(d)!)),
-            foundAssets: faDocs.map((d) => sanitizePublicRecord(serializeMongoDoc(d)!)),
-            disasters: dDocs.map((d) => serializeMongoDoc(d)!),
-            volunteers: vDocs.map((d) => serializeMongoDoc(d)!),
-            responseTasks: tDocs.map((d) => serializeMongoDoc(d)!),
-            potentialMatches: pmDocs.map((d) => serializeMongoDoc(d)!),
-            restrictedRecoveryCases: restrictedDocs
-          });
+            return res.status(200).json({
+              configured: true,
+              source: 'mongodb',
+              missingPersons: mDocs.map((d) => sanitizePublicRecord(serializeMongoDoc(d)!)),
+              foundPersons: fDocs.map((d) => sanitizePublicRecord(serializeMongoDoc(d)!)),
+              lostAssets: laDocs.map((d) => sanitizePublicRecord(serializeMongoDoc(d)!)),
+              foundAssets: faDocs.map((d) => sanitizePublicRecord(serializeMongoDoc(d)!)),
+              disasters: dDocs.map((d) => serializeMongoDoc(d)!),
+              volunteers: vDocs.map((d) => serializeMongoDoc(d)!),
+              responseTasks: tDocs.map((d) => serializeMongoDoc(d)!),
+              potentialMatches: pmDocs.map((d) => serializeMongoDoc(d)!),
+              restrictedRecoveryCases: restrictedDocs
+            });
+          }
         }
 
-        // Fallback to Firestore REST
-        const token = ctx?.token;
-        const [missingPersons, foundPersons, lostAssets, foundAssets, disasters] = await Promise.all([
-          listCollectionRest('missingPersons', token),
-          listCollectionRest('foundPersons', token),
-          listCollectionRest('lostAssets', token),
-          listCollectionRest('foundAssets', token),
-          listCollectionRest('disasters', token)
-        ]);
         return res.status(200).json({
           configured: false,
-          source: 'firestore',
-          missingPersons: (missingPersons || []).map(sanitizePublicRecord),
-          foundPersons: (foundPersons || []).map(sanitizePublicRecord),
-          lostAssets: (lostAssets || []).map(sanitizePublicRecord),
-          foundAssets: (foundAssets || []).map(sanitizePublicRecord),
-          disasters: disasters || []
+          source: 'unconfigured',
+          missingPersons: [],
+          foundPersons: [],
+          lostAssets: [],
+          foundAssets: [],
+          disasters: []
         });
       }
 
@@ -185,22 +183,23 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
       }
 
       if (mongoReady) {
-        const col = await getMongoCollection(collection);
-        const queryFilter: Record<string, any> = {};
-        if (req.query?.status && req.query.status !== 'All') queryFilter.status = String(req.query.status);
-        if (req.query?.disasterId && req.query.disasterId !== 'All') {
-          queryFilter.disasterId = String(req.query.disasterId);
+        const col = await getMongoCollectionSafe(collection);
+        if (col) {
+          const queryFilter: Record<string, any> = {};
+          if (req.query?.status && req.query.status !== 'All') queryFilter.status = String(req.query.status);
+          if (req.query?.disasterId && req.query.disasterId !== 'All') {
+            queryFilter.disasterId = String(req.query.disasterId);
+          }
+          if (collection === 'potentialMatches' && !authorized) queryFilter.restricted = { $ne: true };
+          const limitNum = Math.min(200, Math.max(1, Number(req.query?.limit) || 100));
+          const docs = (await col.find(queryFilter).sort({ createdAt: -1 }).limit(limitNum).toArray()) || [];
+          return res.status(200).json({
+            items: docs.map((d) => sanitizePublicRecord(serializeMongoDoc(d)!))
+          });
         }
-        if (collection === 'potentialMatches' && !authorized) queryFilter.restricted = { $ne: true };
-        const limitNum = Math.min(200, Math.max(1, Number(req.query?.limit) || 100));
-        const docs = (await col?.find(queryFilter).sort({ createdAt: -1 }).limit(limitNum).toArray()) || [];
-        return res.status(200).json({
-          items: docs.map((d) => sanitizePublicRecord(serializeMongoDoc(d)!))
-        });
       }
 
-      const docs = (await listCollectionRest(collection, ctx?.token)) || [];
-      return res.status(200).json({ items: docs.map(sanitizePublicRecord) });
+      return res.status(200).json({ items: [] });
     } catch (err) {
       console.error('GET /api/reports error:', err);
       return res.status(500).json({ error: 'Failed to fetch reports' });
@@ -242,8 +241,8 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
           uid: ctx.uid,
           name: String(publicFields.name || ctx.email.split('@')[0] || 'User').slice(0, 100),
           email: ctx.email,
-          role: ctx.email === 'saigundekari@gmail.com' && ctx.emailVerified ? 'admin' : 'public',
-          verified: ctx.email === 'saigundekari@gmail.com' && ctx.emailVerified,
+          role: ctx.email.toLowerCase() === 'saigundekari@gmail.com' ? 'admin' : 'public',
+          verified: ctx.email.toLowerCase() === 'saigundekari@gmail.com',
           updatedAt: now
         };
         if (mongoReady) {
@@ -253,7 +252,7 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
             { $set: { name: safeUser.name, email: safeUser.email, updatedAt: now }, $setOnInsert: { ...safeUser, createdAt: now } },
             { upsert: true }
           );
-          const stored = await usersCol?.findOne({ uid: ctx.uid });
+          const stored = await usersCol?.findOne({ uid: ctx.uid }, { projection: { passwordHash: 0 } });
           return res.status(200).json(serializeMongoDoc(stored || null));
         }
         return res.status(200).json(safeUser);
@@ -314,19 +313,7 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
         return res.status(201).json(sanitizePublicRecord(docToInsert));
       }
 
-      // Firestore fallback when MONGODB_URI is not set
-      if (!requireAuth(ctx, res)) return;
-      const payload = {
-        ...publicFields,
-        createdBy: ctx.uid,
-        createdAt: now,
-        updatedAt: now
-      };
-      const created = await createDocumentRest(collection, payload, ctx.token);
-      if (!created) {
-        return res.status(403).json({ error: 'Report creation rejected by security rules' });
-      }
-      return res.status(201).json(created);
+      return res.status(503).json({ error: 'MongoDB Atlas is not configured (MONGODB_URI missing)' });
     }
 
     if (req.method === 'PATCH') {
@@ -357,11 +344,7 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
         return res.status(200).json(sanitizePublicRecord(serializeMongoDoc(updated || null) || {}));
       }
 
-      const updated = await patchDocumentRest(collection, id, updates, ctx.token);
-      if (!updated) {
-        return res.status(403).json({ error: 'Report update rejected by security rules' });
-      }
-      return res.status(200).json(updated);
+      return res.status(503).json({ error: 'MongoDB Atlas is not configured (MONGODB_URI missing)' });
     }
 
     if (req.method === 'DELETE') {
@@ -401,10 +384,15 @@ export default async function handler(req: VercelRequest | any, res: VercelRespo
 
     return res.status(405).json({ error: 'Method not allowed' });
   } catch (err: any) {
-    console.error('Reports API error:', err);
     if (err?.code === 11000) {
       return res.status(409).json({ error: 'Duplicate case identifier detected', duplicate: true });
     }
+    const name = String(err?.name || '');
+    const msg = String(err?.message || '');
+    if (name.includes('Mongo') || msg.includes('tlsv1') || msg.includes('SSL') || msg.includes('Server selection')) {
+      return res.status(503).json({ error: 'MongoDB Atlas temporarily unreachable' });
+    }
+    console.error('Reports API error:', err?.message || err);
     return res.status(500).json({ error: 'Failed to process report' });
   }
 }

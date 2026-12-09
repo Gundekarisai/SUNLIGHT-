@@ -9,6 +9,7 @@ import notificationsHandler from './api/notifications.js';
 import adminHandler from './api/admin.js';
 import uploadHandler from './api/upload.js';
 import nearbyHandler from './api/nearby.js';
+import authHandler from './api/auth.js';
 
 const PORT = 3000;
 
@@ -17,6 +18,7 @@ async function startServer() {
   app.use(express.json({ limit: '20mb' }));
 
   // Mount Vercel-compatible /api endpoints for local & AI Studio dev server
+  app.all('/api/auth', (req, res) => authHandler(req, res));
   app.all('/api/match', (req, res) => matchHandler(req, res));
   app.all('/api/search', (req, res) => searchHandler(req, res));
   app.all('/api/reports', (req, res) => reportsHandler(req, res));
