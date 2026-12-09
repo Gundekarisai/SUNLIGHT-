@@ -1,0 +1,6 @@
+{
+  "name": "RESQNET",
+  "description": "Every Missing Person Deserves to Be Found. Centralized disaster response, missing-person reunification, and asset recovery platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,31 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isImage() {
+      return request.resource.size < 5 * 1024 * 1024
+        && request.resource.contentType.matches('image/.*');
+    }
+
+    function isAuthorizedPersonnel() {
+      let user = firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data;
+      return isSignedIn() && (
+        user.role == 'admin' ||
+        (user.role == 'responder' && user.verified == true)
+      );
+    }
+
+    match /public-reports/{allPaths=**} {
+      allow read: if true;
+      allow write: if isSignedIn() && isImage();
+    }
+
+    // Private deceased/unidentified recovery photographs: NEVER publicly readable
+    match /restricted-recovery/{allPaths=**} {
+      allow read, write: if isAuthorizedPersonnel();
+    }
+  }
+}

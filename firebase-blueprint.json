@@ -1,0 +1,243 @@
+{
+  "entities": {
+    "User": {
+      "title": "User",
+      "description": "RESQNET user profile and verified role metadata",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "role": { "type": "string", "enum": ["public", "volunteer", "responder", "admin"] },
+        "verified": { "type": "boolean" },
+        "organization": { "type": "string", "maxLength": 160 },
+        "location": { "type": "string", "maxLength": 160 },
+        "language": { "type": "string", "enum": ["en", "te", "hi"] },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["uid", "name", "email", "role", "verified", "createdAt"]
+    },
+    "DisasterEvent": {
+      "title": "DisasterEvent",
+      "description": "Active or monitored disaster emergency event",
+      "type": "object",
+      "properties": {
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["Flood", "Earthquake", "Cyclone", "Landslide", "Tsunami", "Building Collapse", "Fire", "Major Accident", "Other"] },
+        "description": { "type": "string", "maxLength": 2000 },
+        "startDate": { "type": "string", "maxLength": 32 },
+        "status": { "type": "string", "enum": ["Active", "Monitoring", "Contained"] },
+        "emergencyInstructions": { "type": "string", "maxLength": 2000 },
+        "organization": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["name", "category", "description", "startDate", "status"]
+    },
+    "MissingPersonReport": {
+      "title": "MissingPersonReport",
+      "description": "Public-safe missing person report without private reporter phone/email PII",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "maxLength": 64, "pattern": "^CASE-MP-[0-9]{4}-[0-9]{4}$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "age": { "type": "number" },
+        "gender": { "type": "string", "enum": ["Male", "Female", "Other"] },
+        "height": { "type": "string", "maxLength": 64 },
+        "lastKnownLocation": { "type": "string", "maxLength": 240 },
+        "dateLastSeen": { "type": "string", "maxLength": 32 },
+        "clothingDescription": { "type": "string", "maxLength": 500 },
+        "disasterId": { "type": "string", "maxLength": 128 },
+        "status": { "type": "string", "enum": ["Missing", "Potential match", "Under verification", "Located", "Reunited", "Closed"] },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["caseId", "fullName", "age", "gender", "lastKnownLocation", "dateLastSeen", "disasterId", "status", "createdBy"]
+    },
+    "PrivateContact": {
+      "title": "PrivateContact",
+      "description": "Restricted reporter contact details isolated from public report documents",
+      "type": "object",
+      "properties": {
+        "reporterPhone": { "type": "string", "maxLength": 64 },
+        "reporterEmail": { "type": "string", "maxLength": 200 },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["createdBy"]
+    },
+    "FoundPersonReport": {
+      "title": "FoundPersonReport",
+      "description": "Living rescued or found survivor record",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "maxLength": 64 },
+        "approximateName": { "type": "string", "maxLength": 120 },
+        "unidentified": { "type": "boolean" },
+        "approximateAge": { "type": "number" },
+        "gender": { "type": "string", "enum": ["Male", "Female", "Other", "Unknown"] },
+        "rescueLocation": { "type": "string", "maxLength": 240 },
+        "hospitalOrShelter": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["Pending verification", "Verified rescued", "Potential match", "Reunited"] },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["caseId", "unidentified", "approximateAge", "rescueLocation", "status", "createdBy"]
+    },
+    "RestrictedRecoveryCase": {
+      "title": "RestrictedRecoveryCase",
+      "description": "Highly restricted unidentified deceased recovery record for verified authorities only",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "maxLength": 64 },
+        "approximateAgeRange": { "type": "string", "maxLength": 32 },
+        "approximateHeight": { "type": "string", "maxLength": 64 },
+        "gender": { "type": "string", "enum": ["Male", "Female", "Unknown"] },
+        "clothing": { "type": "string", "maxLength": 500 },
+        "locationDiscovered": { "type": "string", "maxLength": 240 },
+        "dateDiscovered": { "type": "string", "maxLength": 32 },
+        "privatePhotoRef": { "type": "string", "maxLength": 300 },
+        "authorityHandling": { "type": "string", "maxLength": 160 },
+        "verificationStatus": { "type": "string", "enum": ["Pending Forensic Review", "Confidential Match Flagged", "Official Notification Initiated", "Closed"] },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["caseId", "approximateAgeRange", "locationDiscovered", "dateDiscovered", "authorityHandling", "verificationStatus", "createdBy"]
+    },
+    "AssetReport": {
+      "title": "AssetReport",
+      "description": "Lost or recovered vehicle, pet, document, or belonging",
+      "type": "object",
+      "properties": {
+        "caseId": { "type": "string", "maxLength": 64 },
+        "direction": { "type": "string", "enum": ["lost", "found"] },
+        "category": { "type": "string", "enum": ["Motorcycles", "Cars", "Bicycles", "Pets", "Documents", "Bags", "Electronics", "Jewellery", "Other belongings"] },
+        "title": { "type": "string", "maxLength": 160 },
+        "registrationNumber": { "type": "string", "maxLength": 32 },
+        "location": { "type": "string", "maxLength": 240 },
+        "status": { "type": "string", "enum": ["Open", "Potential match", "Recovered", "Returned"] },
+        "createdBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["caseId", "direction", "category", "title", "location", "status", "createdBy"]
+    },
+    "MatchCandidate": {
+      "title": "MatchCandidate",
+      "description": "Weighted similarity candidate generated by matching engine",
+      "type": "object",
+      "properties": {
+        "matchType": { "type": "string", "enum": ["missing-found", "missing-restricted", "asset-asset"] },
+        "sourceId": { "type": "string", "maxLength": 128 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "score": { "type": "number" },
+        "restricted": { "type": "boolean" },
+        "status": { "type": "string", "enum": ["Pending Review", "Under verification", "Confirmed Reunification", "Dismissed"] }
+      },
+      "required": ["matchType", "sourceId", "targetId", "score", "restricted", "status"]
+    },
+    "VolunteerProfile": {
+      "title": "VolunteerProfile",
+      "description": "Volunteer availability, location, and skills",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 120 },
+        "location": { "type": "string", "maxLength": 160 },
+        "availability": { "type": "string", "enum": ["Immediate", "Weekends", "On-Call"] },
+        "verified": { "type": "boolean" }
+      },
+      "required": ["uid", "name", "location", "availability", "verified"]
+    },
+    "ResponseTask": {
+      "title": "ResponseTask",
+      "description": "Field verification or reunification task assigned by admin",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "maxLength": 240 },
+        "type": { "type": "string", "enum": ["Verify report", "Visit shelter", "Check rescue center", "Update case", "Assist reunification"] },
+        "assignedTo": { "type": "string", "maxLength": 128 },
+        "priority": { "type": "string", "enum": ["Critical", "High", "Normal"] },
+        "status": { "type": "string", "enum": ["Assigned", "In Progress", "Completed"] }
+      },
+      "required": ["title", "type", "assignedTo", "priority", "status"]
+    },
+    "AppNotification": {
+      "title": "AppNotification",
+      "description": "In-app alert for matches, status updates, or emergency advisories",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "message": { "type": "string", "maxLength": 500 },
+        "route": { "type": "string", "maxLength": 120 },
+        "read": { "type": "boolean" }
+      },
+      "required": ["userId", "title", "message", "route", "read"]
+    },
+    "AuditLog": {
+      "title": "AuditLog",
+      "description": "Immutable security audit entry for restricted recovery and governance actions",
+      "type": "object",
+      "properties": {
+        "actorId": { "type": "string", "maxLength": 128 },
+        "actorEmail": { "type": "string", "maxLength": 200 },
+        "action": { "type": "string", "maxLength": 120 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "timestamp": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["actorId", "action", "targetId", "timestamp"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": {
+      "schema": { "$ref": "#/entities/User" },
+      "description": "Private user account profiles and server-controlled RBAC roles"
+    },
+    "/disasters/{disasterId}": {
+      "schema": { "$ref": "#/entities/DisasterEvent" },
+      "description": "Active and historical disaster declarations"
+    },
+    "/missingPersons/{reportId}": {
+      "schema": { "$ref": "#/entities/MissingPersonReport" },
+      "description": "Public-safe missing person reports"
+    },
+    "/missingPersons/{reportId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateContact" },
+      "description": "Protected reporter contact information isolated from public queries"
+    },
+    "/foundPersons/{reportId}": {
+      "schema": { "$ref": "#/entities/FoundPersonReport" },
+      "description": "Living rescued and found individuals"
+    },
+    "/restrictedRecoveryCases/{caseId}": {
+      "schema": { "$ref": "#/entities/RestrictedRecoveryCase" },
+      "description": "Restricted unidentified deceased recovery records accessible only to verified authorities"
+    },
+    "/lostAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/AssetReport" },
+      "description": "Public-safe lost vehicles, pets, documents, and belongings"
+    },
+    "/lostAssets/{assetId}/private/{docId}": {
+      "schema": { "$ref": "#/entities/PrivateContact" },
+      "description": "Protected owner contact details for lost assets"
+    },
+    "/foundAssets/{assetId}": {
+      "schema": { "$ref": "#/entities/AssetReport" },
+      "description": "Recovered vehicles and found belongings"
+    },
+    "/potentialMatches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchCandidate" },
+      "description": "Weighted candidate matches requiring human verification"
+    },
+    "/volunteers/{uid}": {
+      "schema": { "$ref": "#/entities/VolunteerProfile" },
+      "description": "Volunteer registry and availability"
+    },
+    "/responseTasks/{taskId}": {
+      "schema": { "$ref": "#/entities/ResponseTask" },
+      "description": "Admin-assigned field verification and reunification tasks"
+    },
+    "/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "User, responder, and emergency broadcast notifications"
+    },
+    "/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLog" },
+      "description": "Append-only audit trail for restricted case views and role changes"
+    }
+  }
+}

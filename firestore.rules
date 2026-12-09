@@ -1,0 +1,451 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny everything by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function userExists() {
+      return isSignedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function isBootstrappedAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'saigundekari@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isBootstrappedAdmin() || (userExists() && userDoc().role == 'admin');
+    }
+
+    function isVerifiedResponder() {
+      return isAdmin() || (userExists() && userDoc().role == 'responder' && userDoc().verified == true);
+    }
+
+    function isStr(val, maxLen) {
+      return val is string && val.size() <= maxLen;
+    }
+
+    function isOptStr(data, field, maxLen) {
+      return !(field in data) || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isBoundedList(listVal, maxItems) {
+      return listVal is list && listVal.size() <= maxItems && (listVal.size() == 0 || listVal[0] is string);
+    }
+
+    function isValidUser(data, uid) {
+      return data.keys().hasAll(['uid', 'name', 'email', 'role', 'verified', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'name', 'email', 'role', 'verified', 'organization', 'phone', 'location', 'language', 'createdAt', 'updatedAt', 'isDemo'])
+        && data.uid == uid
+        && isStr(data.name, 120) && data.name.size() >= 1
+        && isStr(data.email, 200)
+        && data.role in ['public', 'volunteer', 'responder', 'admin']
+        && data.verified is bool
+        && isStr(data.createdAt, 64)
+        && isOptStr(data, 'organization', 160)
+        && isOptStr(data, 'phone', 64)
+        && isOptStr(data, 'location', 160)
+        && isOptStr(data, 'language', 8)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidDisaster(data) {
+      return data.keys().hasAll(['name', 'category', 'description', 'startDate', 'status'])
+        && data.keys().hasOnly(['id', 'name', 'category', 'description', 'affectedLocations', 'startDate', 'status', 'emergencyInstructions', 'organization', 'coordinates', 'isDemo'])
+        && isStr(data.name, 160) && data.name.size() >= 2
+        && data.category in ['Flood', 'Earthquake', 'Cyclone', 'Landslide', 'Tsunami', 'Building Collapse', 'Fire', 'Major Accident', 'Other']
+        && isStr(data.description, 2000)
+        && isStr(data.startDate, 32)
+        && data.status in ['Active', 'Monitoring', 'Contained']
+        && isOptStr(data, 'emergencyInstructions', 2000)
+        && isOptStr(data, 'organization', 160);
+    }
+
+    function isValidMissingPerson(data) {
+      return data.keys().hasAll(['caseId', 'fullName', 'age', 'gender', 'lastKnownLocation', 'dateLastSeen', 'disasterId', 'status', 'createdBy'])
+        && data.keys().hasOnly([
+          'id', 'caseId', 'fullName', 'age', 'gender', 'height', 'weight', 'photos',
+          'lastKnownLocation', 'dateLastSeen', 'clothingDescription', 'hairDescription',
+          'eyeDescription', 'tattoos', 'scars', 'birthmarks', 'distinguishingMarks',
+          'reporterName', 'disasterId', 'additionalInfo', 'status', 'createdBy',
+          'createdAt', 'updatedAt', 'coordinates', 'isDemo'
+        ])
+        && isStr(data.caseId, 64)
+        && isStr(data.fullName, 120) && data.fullName.size() >= 1
+        && data.age is number && data.age >= 0 && data.age <= 130
+        && data.gender in ['Male', 'Female', 'Other']
+        && isStr(data.lastKnownLocation, 240)
+        && isStr(data.dateLastSeen, 32)
+        && isStr(data.disasterId, 128)
+        && data.status in ['Missing', 'Potential match', 'Under verification', 'Located', 'Reunited', 'Closed']
+        && isStr(data.createdBy, 128)
+        && isOptStr(data, 'height', 64)
+        && isOptStr(data, 'weight', 64)
+        && isOptStr(data, 'clothingDescription', 500)
+        && isOptStr(data, 'hairDescription', 200)
+        && isOptStr(data, 'eyeDescription', 200)
+        && isOptStr(data, 'tattoos', 300)
+        && isOptStr(data, 'scars', 300)
+        && isOptStr(data, 'birthmarks', 300)
+        && isOptStr(data, 'distinguishingMarks', 500)
+        && isOptStr(data, 'reporterName', 120)
+        && isOptStr(data, 'additionalInfo', 1000)
+        && (!('photos' in data) || isBoundedList(data.photos, 5));
+    }
+
+    function isValidPrivateContact(data) {
+      return data.keys().hasAll(['createdBy'])
+        && data.keys().hasOnly(['reporterPhone', 'reporterEmail', 'privateContact', 'createdBy', 'updatedAt'])
+        && isStr(data.createdBy, 128)
+        && isOptStr(data, 'reporterPhone', 64)
+        && isOptStr(data, 'reporterEmail', 200)
+        && isOptStr(data, 'privateContact', 200)
+        && isOptStr(data, 'updatedAt', 64);
+    }
+
+    function isValidFoundPerson(data) {
+      return data.keys().hasAll(['caseId', 'unidentified', 'approximateAge', 'rescueLocation', 'status', 'createdBy'])
+        && data.keys().hasOnly([
+          'id', 'caseId', 'approximateName', 'unidentified', 'approximateAge', 'gender',
+          'photo', 'photoConsent', 'currentLocation', 'rescueLocation', 'foundDateTime',
+          'clothing', 'distinguishingMarks', 'condition', 'hospitalOrShelter',
+          'responderInfo', 'disasterId', 'status', 'createdBy', 'createdAt', 'updatedAt',
+          'coordinates', 'isDemo'
+        ])
+        && isStr(data.caseId, 64)
+        && data.unidentified is bool
+        && data.approximateAge is number && data.approximateAge >= 0 && data.approximateAge <= 130
+        && isStr(data.rescueLocation, 240)
+        && data.status in ['Pending verification', 'Verified rescued', 'Potential match', 'Reunited']
+        && isStr(data.createdBy, 128)
+        && isOptStr(data, 'approximateName', 120)
+        && isOptStr(data, 'currentLocation', 240)
+        && isOptStr(data, 'clothing', 500)
+        && isOptStr(data, 'distinguishingMarks', 500)
+        && isOptStr(data, 'hospitalOrShelter', 240)
+        && isOptStr(data, 'responderInfo', 200);
+    }
+
+    function isValidRestrictedCase(data) {
+      return data.keys().hasAll(['caseId', 'approximateAgeRange', 'locationDiscovered', 'dateDiscovered', 'authorityHandling', 'verificationStatus', 'createdBy'])
+        && data.keys().hasOnly([
+          'id', 'caseId', 'approximateAgeRange', 'approximateHeight', 'gender', 'clothing',
+          'tattoos', 'scars', 'birthmarks', 'distinguishingCharacteristics', 'locationDiscovered',
+          'dateDiscovered', 'privatePhotoRef', 'authorityHandling', 'verificationStatus',
+          'disasterId', 'createdBy', 'createdAt', 'updatedAt', 'isDemo'
+        ])
+        && isStr(data.caseId, 64)
+        && isStr(data.approximateAgeRange, 32)
+        && isStr(data.locationDiscovered, 240)
+        && isStr(data.dateDiscovered, 32)
+        && isStr(data.authorityHandling, 160)
+        && data.verificationStatus in ['Pending Forensic Review', 'Confidential Match Flagged', 'Official Notification Initiated', 'Closed']
+        && isStr(data.createdBy, 128);
+    }
+
+    function isValidAsset(data) {
+      return data.keys().hasAll(['caseId', 'direction', 'category', 'title', 'location', 'status', 'createdBy'])
+        && data.keys().hasOnly([
+          'id', 'caseId', 'direction', 'category', 'title', 'registrationNumber',
+          'manufacturer', 'model', 'color', 'vehicleType', 'photos', 'location',
+          'dateEvent', 'description', 'disasterId', 'status', 'createdBy',
+          'createdAt', 'updatedAt', 'coordinates', 'isDemo'
+        ])
+        && isStr(data.caseId, 64)
+        && data.direction in ['lost', 'found']
+        && data.category in ['Motorcycles', 'Cars', 'Bicycles', 'Pets', 'Documents', 'Bags', 'Electronics', 'Jewellery', 'Other belongings']
+        && isStr(data.title, 160)
+        && isStr(data.location, 240)
+        && data.status in ['Open', 'Potential match', 'Recovered', 'Returned']
+        && isStr(data.createdBy, 128)
+        && isOptStr(data, 'registrationNumber', 32)
+        && isOptStr(data, 'manufacturer', 80)
+        && isOptStr(data, 'model', 80)
+        && isOptStr(data, 'color', 60)
+        && isOptStr(data, 'description', 1000)
+        && (!('photos' in data) || isBoundedList(data.photos, 5));
+    }
+
+    function isValidMatch(data) {
+      return data.keys().hasAll(['matchType', 'sourceId', 'targetId', 'score', 'restricted', 'status'])
+        && data.keys().hasOnly([
+          'id', 'matchType', 'sourceId', 'sourceCaseId', 'sourceLabel', 'targetId',
+          'targetCaseId', 'targetLabel', 'score', 'band', 'matchingCharacteristics',
+          'differences', 'restricted', 'status', 'createdAt', 'isDemo'
+        ])
+        && data.matchType in ['missing-found', 'missing-restricted', 'asset-asset']
+        && data.score is number && data.score >= 0 && data.score <= 100
+        && data.restricted is bool
+        && data.status in ['Pending Review', 'Under verification', 'Confirmed Reunification', 'Dismissed'];
+    }
+
+    function isValidVolunteer(data, uid) {
+      return data.keys().hasAll(['uid', 'name', 'location', 'availability', 'verified'])
+        && data.keys().hasOnly(['uid', 'name', 'skills', 'location', 'availability', 'verified', 'isDemo'])
+        && data.uid == uid
+        && isStr(data.name, 120)
+        && isStr(data.location, 160)
+        && data.availability in ['Immediate', 'Weekends', 'On-Call']
+        && data.verified is bool
+        && (!('skills' in data) || isBoundedList(data.skills, 15));
+    }
+
+    function isValidTask(data) {
+      return data.keys().hasAll(['title', 'type', 'assignedTo', 'priority', 'status'])
+        && data.keys().hasOnly(['id', 'title', 'type', 'location', 'relatedCaseId', 'assignedTo', 'assignedName', 'priority', 'status', 'createdAt', 'isDemo'])
+        && isStr(data.title, 240)
+        && data.type in ['Verify report', 'Visit shelter', 'Check rescue center', 'Update case', 'Assist reunification']
+        && isStr(data.assignedTo, 128)
+        && data.priority in ['Critical', 'High', 'Normal']
+        && data.status in ['Assigned', 'In Progress', 'Completed'];
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['userId', 'title', 'message', 'route', 'read'])
+        && data.keys().hasOnly(['id', 'userId', 'title', 'message', 'caseId', 'route', 'type', 'read', 'createdAt', 'isDemo'])
+        && isStr(data.userId, 128)
+        && isStr(data.title, 160)
+        && isStr(data.message, 500)
+        && isStr(data.route, 120)
+        && data.read is bool;
+    }
+
+    function isValidAuditLog(data) {
+      return data.keys().hasAll(['actorId', 'action', 'targetId', 'timestamp'])
+        && data.keys().hasOnly(['id', 'actorId', 'actorEmail', 'action', 'targetId', 'timestamp', 'isDemo'])
+        && isStr(data.actorId, 128)
+        && isStr(data.action, 120)
+        && isStr(data.targetId, 128)
+        && isStr(data.timestamp, 64);
+    }
+
+    // Startup connection check document
+    match /test/connection {
+      allow get: if isSignedIn();
+    }
+
+    // Users collection: strict PII & role-escalation prevention
+    match /users/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(uid) && isSignedIn() && request.auth.uid == uid
+        && isValidUser(incoming(), uid)
+        && incoming().role == 'public'
+        && incoming().verified == false;
+      allow update: if isValidId(uid) && isSignedIn() && isValidUser(incoming(), uid) && (
+        isAdmin() || (
+          request.auth.uid == uid
+          && incoming().role == existing().role
+          && incoming().verified == existing().verified
+          && incoming().createdAt == existing().createdAt
+        )
+      );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Disasters: public read, admin write
+    match /disasters/{disasterId} {
+      allow get: if isValidId(disasterId);
+      allow list: if true;
+      allow create: if isValidId(disasterId) && isAdmin() && isValidDisaster(incoming());
+      allow update: if isValidId(disasterId) && isAdmin() && isValidDisaster(incoming());
+      allow delete: if isValidId(disasterId) && isAdmin();
+    }
+
+    // Missing persons: public-safe fields + split private contact subcollection
+    match /missingPersons/{reportId} {
+      allow get: if isValidId(reportId);
+      allow list: if true;
+      allow create: if isValidId(reportId) && isSignedIn()
+        && isValidMissingPerson(incoming())
+        && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(reportId) && isSignedIn()
+        && isValidMissingPerson(incoming())
+        && incoming().createdBy == existing().createdBy
+        && (
+          isAdmin()
+          || isVerifiedResponder()
+          || (existing().createdBy == request.auth.uid
+            && existing().status != 'Closed'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['lastKnownLocation', 'clothingDescription', 'additionalInfo', 'photos', 'updatedAt']))
+        );
+      allow delete: if isValidId(reportId) && isAdmin();
+
+      match /private/{docId} {
+        allow get, list: if isValidId(reportId) && isSignedIn() && (
+          get(/databases/$(database)/documents/missingPersons/$(reportId)).data.createdBy == request.auth.uid
+          || isVerifiedResponder()
+        );
+        allow create, update: if isValidId(reportId) && isValidId(docId) && isSignedIn()
+          && isValidPrivateContact(incoming())
+          && incoming().createdBy == request.auth.uid;
+        allow delete: if isValidId(reportId) && isAdmin();
+      }
+    }
+
+    // Found persons
+    match /foundPersons/{reportId} {
+      allow get: if isValidId(reportId);
+      allow list: if true;
+      allow create: if isValidId(reportId) && isSignedIn()
+        && isValidFoundPerson(incoming())
+        && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(reportId) && isSignedIn()
+        && isValidFoundPerson(incoming())
+        && incoming().createdBy == existing().createdBy
+        && (isVerifiedResponder() || (
+          existing().createdBy == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['currentLocation', 'hospitalOrShelter', 'clothing', 'distinguishingMarks', 'updatedAt'])
+        ));
+      allow delete: if isValidId(reportId) && isAdmin();
+    }
+
+    // Restricted Unidentified Recovery Cases: STRICTLY verified responders & admins only
+    match /restrictedRecoveryCases/{caseId} {
+      allow get: if isValidId(caseId) && isVerifiedResponder();
+      allow list: if isVerifiedResponder();
+      allow create: if isValidId(caseId) && isVerifiedResponder()
+        && isValidRestrictedCase(incoming())
+        && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(caseId) && isVerifiedResponder()
+        && isValidRestrictedCase(incoming())
+        && incoming().createdBy == existing().createdBy;
+      allow delete: if isValidId(caseId) && isAdmin();
+    }
+
+    // Lost Assets + split private contact subcollection
+    match /lostAssets/{assetId} {
+      allow get: if isValidId(assetId);
+      allow list: if true;
+      allow create: if isValidId(assetId) && isSignedIn()
+        && isValidAsset(incoming())
+        && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(assetId) && isSignedIn()
+        && isValidAsset(incoming())
+        && incoming().createdBy == existing().createdBy
+        && (isVerifiedResponder() || existing().createdBy == request.auth.uid);
+      allow delete: if isValidId(assetId) && isAdmin();
+
+      match /private/{docId} {
+        allow get, list: if isValidId(assetId) && isSignedIn() && (
+          get(/databases/$(database)/documents/lostAssets/$(assetId)).data.createdBy == request.auth.uid
+          || isVerifiedResponder()
+        );
+        allow create, update: if isValidId(assetId) && isValidId(docId) && isSignedIn()
+          && isValidPrivateContact(incoming())
+          && incoming().createdBy == request.auth.uid;
+        allow delete: if isValidId(assetId) && isAdmin();
+      }
+    }
+
+    // Found Assets
+    match /foundAssets/{assetId} {
+      allow get: if isValidId(assetId);
+      allow list: if true;
+      allow create: if isValidId(assetId) && isSignedIn()
+        && isValidAsset(incoming())
+        && incoming().createdBy == request.auth.uid;
+      allow update: if isValidId(assetId) && isSignedIn()
+        && isValidAsset(incoming())
+        && incoming().createdBy == existing().createdBy
+        && (isVerifiedResponder() || existing().createdBy == request.auth.uid);
+      allow delete: if isValidId(assetId) && isAdmin();
+    }
+
+    // Potential Matches: restricted matches never readable by ordinary users
+    match /potentialMatches/{matchId} {
+      allow get: if isValidId(matchId) && isSignedIn() && (existing().restricted == false || isVerifiedResponder());
+      allow list: if isSignedIn() && (existing().restricted == false || isVerifiedResponder());
+      allow create: if isValidId(matchId) && isSignedIn()
+        && isValidMatch(incoming())
+        && (incoming().restricted == false || isVerifiedResponder());
+      allow update: if isValidId(matchId) && isVerifiedResponder() && isValidMatch(incoming());
+      allow delete: if isValidId(matchId) && isAdmin();
+    }
+
+    // Volunteers
+    match /volunteers/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (request.auth.uid == uid || isVerifiedResponder());
+      allow list: if isVerifiedResponder();
+      allow create: if isValidId(uid) && isSignedIn() && request.auth.uid == uid
+        && isValidVolunteer(incoming(), uid)
+        && incoming().verified == false;
+      allow update: if isValidId(uid) && isSignedIn() && isValidVolunteer(incoming(), uid) && (
+        isAdmin() || (request.auth.uid == uid && incoming().verified == existing().verified)
+      );
+      allow delete: if isValidId(uid) && isAdmin();
+    }
+
+    // Response Tasks
+    match /responseTasks/{taskId} {
+      allow get: if isValidId(taskId) && isSignedIn() && (existing().assignedTo == request.auth.uid || isVerifiedResponder());
+      allow list: if isSignedIn() && (existing().assignedTo == request.auth.uid || isVerifiedResponder());
+      allow create: if isValidId(taskId) && isAdmin() && isValidTask(incoming());
+      allow update: if isValidId(taskId) && isSignedIn() && isValidTask(incoming()) && (
+        isAdmin() || (
+          existing().assignedTo == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status'])
+        )
+      );
+      allow delete: if isValidId(taskId) && isAdmin();
+    }
+
+    // Notifications
+    match /notifications/{notifId} {
+      allow get: if isValidId(notifId) && isSignedIn() && (
+        existing().userId == request.auth.uid
+        || existing().userId == 'ALL'
+        || (existing().userId == 'RESPONDERS' && isVerifiedResponder())
+        || isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        existing().userId == request.auth.uid
+        || existing().userId == 'ALL'
+        || (existing().userId == 'RESPONDERS' && isVerifiedResponder())
+        || isAdmin()
+      );
+      allow create: if isValidId(notifId) && isSignedIn() && isValidNotification(incoming()) && (
+        isAdmin() || (incoming().userId != 'ALL' && incoming().userId != 'RESPONDERS') || isVerifiedResponder()
+      );
+      allow update: if isValidId(notifId) && isSignedIn() && isValidNotification(incoming()) && (
+        isAdmin() || (
+          (existing().userId == request.auth.uid || existing().userId == 'ALL')
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+        )
+      );
+      allow delete: if isValidId(notifId) && isAdmin();
+    }
+
+    // Audit Logs: append-only by verified responders/admins; read-only by admins
+    match /auditLogs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(logId) && isVerifiedResponder()
+        && isValidAuditLog(incoming())
+        && incoming().actorId == request.auth.uid;
+      allow update, delete: if false;
+    }
+  }
+}

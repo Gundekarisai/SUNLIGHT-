@@ -1,0 +1,83 @@
+import type { Language } from '../types';
+
+export const translations: Record<Language, Record<string, string>> = {
+  en: {
+    appName: 'SUNLIGHT',
+    tagline: 'Every Missing Person Deserves to Be Found.',
+    emergencyReport: 'Report Missing Person',
+    reportFound: 'Report Found / Rescued',
+    dashboard: 'Command Dashboard',
+    missingPeople: 'Missing People',
+    foundPeople: 'Found & Rescued',
+    restrictedRecovery: 'Restricted Recovery',
+    lostFoundAssets: 'Vehicles & Belongings',
+    unifiedSearch: 'Unified Search',
+    matchingEngine: 'Intelligent Matching',
+    disasters: 'Disaster Events',
+    volunteers: 'Volunteers & Tasks',
+    notifications: 'Notifications',
+    adminPanel: 'Admin Governance',
+    profile: 'My Profile',
+    settings: 'Settings',
+    about: 'About SUNLIGHT',
+    signIn: 'Sign In',
+    register: 'Register',
+    signOut: 'Sign Out',
+    demoBanner: 'DEMO / SIMULATED MODE ACTIVE — Sample records are clearly labelled and isolated for evaluation.',
+    searchPlaceholder: 'Search by name, Case ID, vehicle plate (e.g., AP09XY4821), or location...'
+  },
+  te: {
+    appName: 'SUNLIGHT',
+    tagline: 'తప్పిపోయిన ప్రతి వ్యక్తిని కనుగొనడం మా లక్ష్యం.',
+    emergencyReport: 'తప్పిపోయిన వ్యక్తిని నివేదించండి',
+    reportFound: 'రక్షించబడిన వ్యక్తిని నివేదించండి',
+    dashboard: 'ప్రధాన డాష్‌బోర్డ్',
+    missingPeople: 'తప్పిపోయిన వ్యక్తులు',
+    foundPeople: 'రక్షించబడిన వ్యక్తులు',
+    restrictedRecovery: 'సురక్షిత రికవరీ కేసులు',
+    lostFoundAssets: 'వాహనాలు & వస్తువులు',
+    unifiedSearch: 'సమగ్ర శోధన',
+    matchingEngine: 'ఇంటెలిజెంట్ మ్యాచింగ్',
+    disasters: 'విపత్తు నిర్వహణ',
+    volunteers: 'వాలంటీర్లు & పనులు',
+    notifications: 'నోటిఫికేషన్లు',
+    adminPanel: 'అడ్మిన్ నియంత్రణ',
+    profile: 'నా ప్రొఫైల్',
+    settings: 'సెట్టింగ్స్',
+    about: 'SUNLIGHT గురించి',
+    signIn: 'లాగిన్',
+    register: 'నమోదు',
+    signOut: 'లాగౌట్',
+    demoBanner: 'డెమో / సిమ్యులేటెడ్ మోడ్ — నమూనా రికార్డులు స్పష్టంగా గుర్తించబడ్డాయి.',
+    searchPlaceholder: 'పేరు, కేసు ID, వాహనం నంబర్ (ఉదా. AP09XY4821) లేదా ప్రదేశంతో వెతకండి...'
+  },
+  hi: {
+    appName: 'SUNLIGHT',
+    tagline: 'हर लापता व्यक्ति को ढूंढा जाना चाहिए।',
+    emergencyReport: 'लापता व्यक्ति की रिपोर्ट करें',
+    reportFound: 'बचाए गए व्यक्ति की रिपोर्ट करें',
+    dashboard: 'कमांड डैशबोर्ड',
+    missingPeople: 'लापता लोग',
+    foundPeople: 'बचाए गए लोग',
+    restrictedRecovery: 'प्रतिबंधित रिकवरी मामले',
+    lostFoundAssets: 'वाहन और सामान',
+    unifiedSearch: 'एकीकृत खोज',
+    matchingEngine: 'इंटेलिजेंट मैचिंग',
+    disasters: 'आपदा प्रबंधन',
+    volunteers: 'स्वयंसेवक और कार्य',
+    notifications: 'सूचनाएं',
+    adminPanel: 'एडमिन पैनल',
+    profile: 'मेरी प्रोफ़ाइल',
+    settings: 'सेटिंग्स',
+    about: 'SUNLIGHT के बारे में',
+    signIn: 'लॉगिन',
+    register: 'पंजीकरण',
+    signOut: 'लॉगआउट',
+    demoBanner: 'डेमो / सिमुलेटेड मोड सक्रिय — नमूना रिकॉर्ड स्पष्ट रूप से चिह्नित हैं।',
+    searchPlaceholder: 'नाम, केस ID, वाहन नंबर (जैसे AP09XY4821) या स्थान से खोजें...'
+  }
+};
+
+export function t(lang: Language, key: string): string {
+  return translations[lang]?.[key] || translations.en[key] || key;
+}
